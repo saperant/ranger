@@ -432,13 +432,15 @@ class ITerm2ImageDisplayer(ImageDisplayer, FileManagerAware):
                     while not 0xc0 <= ftype <= 0xcf:
                         file_handle.seek(size, 1)
                         byte = file_handle.read(1)
-                        while ord(byte) == 0xff:
+                        while byte and ord(byte) == 0xff:
                             byte = file_handle.read(1)
+                        if not byte:
+                            raise struct.error("Unexpected EOF in JPEG header")
                         ftype = ord(byte)
                         size = struct.unpack('>H', file_handle.read(2))[0] - 2
                     file_handle.seek(1, 1)
                     height, width = struct.unpack('>HH', file_handle.read(4))
-                except unreadable:
+                except (unreadable, struct.error, TypeError):
                     height, width = 0, 0
             else:
                 return 0, 0
