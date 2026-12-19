@@ -65,7 +65,7 @@ def test_remote_registry():
 
 def test_ssh_config_hosts(tmp_path):
     config = tmp_path / 'config'
-    config.write_text('Host *\n  User x\nHost alpha beta\nhost gamma*\n  Host delta\n')
+    config.write_text(u'Host *\n  User x\nHost alpha beta\nhost gamma*\n  Host delta\n')
     assert root.ssh_config_hosts(str(config)) == ['alpha', 'beta', 'delta']
 
 
@@ -78,7 +78,7 @@ def test_parse_authority():
 # -- the agent ----------------------------------------------------------------
 
 def test_server_handle(tmp_path):
-    (tmp_path / 'f').write_text('hello')
+    (tmp_path / 'f').write_text(u'hello')
     reply = server.handle(json.dumps({'id': 7, 'op': 'scandir',
                                       'args': {'path': str(tmp_path)}}))
     assert reply['id'] == 7
@@ -169,8 +169,8 @@ def fixture_remote(backend, tmp_path):
 def test_copy_between_locations(remote, tmp_path):
     local = tmp_path / 'local'
     (local / 'tree' / 'deep').mkdir(parents=True)
-    (local / 'tree' / 'deep' / 'x.txt').write_text('x' * 3000000)
-    (local / 'tree' / 'empty').write_text('')
+    (local / 'tree' / 'deep' / 'x.txt').write_text(u'x' * 3000000)
+    (local / 'tree' / 'empty').write_text(u'')
 
     for _ in transfer.copy(str(local / 'tree'), remote + '/tree'):
         pass
@@ -191,7 +191,7 @@ def test_copy_between_locations(remote, tmp_path):
 
 def test_working_copy(remote, tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, 'cache_root', lambda: str(tmp_path / 'cache'))
-    (tmp_path / 'remote' / 'notes.txt').write_text('old')
+    (tmp_path / 'remote' / 'notes.txt').write_text(u'old')
     copy = transfer.fetch(remote + '/notes.txt')
     assert copy.local.startswith(str(tmp_path / 'cache'))
     assert not copy.changed()
@@ -250,7 +250,7 @@ def test_rclone_has_no_terminal():
 
 
 def test_remote_preview(backend, tmp_path):
-    (tmp_path / 'a.txt').write_text('line one\n')
+    (tmp_path / 'a.txt').write_text(u'line one\n')
     (tmp_path / 'b.bin').write_bytes(b'\x00\x01\x02')
     path = str(tmp_path / 'a.txt')
     # without a script: the file's first bytes
