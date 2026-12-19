@@ -15,7 +15,7 @@ import urllib
 from io import open
 from logging import getLogger
 
-from ranger import VERSION
+from ranger import VERSION, vfs
 
 
 LOG = getLogger(__name__)
@@ -101,6 +101,8 @@ def main(
     paths = get_paths(args)
     paths_inaccessible = []
     for path in paths:
+        if vfs.is_remote(path):
+            continue  # checked once the connection is up
         try:
             path_abs = os.path.abspath(path)
         except OSError:

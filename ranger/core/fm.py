@@ -34,6 +34,7 @@ from ranger.ext.posix_signals import call_signal_handler, delay_signal
 from ranger.ext.rifle import Rifle
 from ranger.ext.signals import SignalDispatcher
 from ranger.gui.ui import UI
+from ranger import vfs
 
 
 class ProcessSet(object):
@@ -92,6 +93,7 @@ class FM(Actions,  # pylint: disable=too-many-instance-attributes
         self.ui = ui if ui is not None else UI()
         self.start_paths = paths if paths is not None else ['.']
         self.directories = {}
+        vfs.FM = self
         self.bookmarks = bookmarks
         self.current_tab = 1
         self.tabs = {}
@@ -311,6 +313,7 @@ class FM(Actions,  # pylint: disable=too-many-instance-attributes
             except Exception:  # pylint: disable=broad-except
                 if debug:
                     raise
+        vfs.shutdown()
 
     @staticmethod
     def get_log():
@@ -423,7 +426,7 @@ class FM(Actions,  # pylint: disable=too-many-instance-attributes
 
     def get_directory(self, path, **dir_kwargs):
         """Get the directory object at the given path"""
-        path = os.path.abspath(path)
+        path = vfs.abspath(path)
         try:
             return self.directories[path]
         except KeyError:
@@ -439,8 +442,8 @@ class FM(Actions,  # pylint: disable=too-many-instance-attributes
         """
         groups = {}
         for path in paths:
-            abspath = os.path.abspath(os.path.expanduser(path))
-            dirname, basename = os.path.split(abspath)
+            abspath = vfs.abspath(vfs.expanduser(path))
+            dirname, basename = vfs.dirname(abspath), vfs.basename(abspath)
             groups.setdefault(dirname, set()).add(basename)
         return groups
 

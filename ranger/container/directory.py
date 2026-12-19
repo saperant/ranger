@@ -22,6 +22,10 @@ from ranger.ext.lazy_property import lazy_property
 from ranger.ext.human_readable import human_readable
 from ranger.container.settings import LocalSettings
 from ranger.ext.vcs import Vcs
+from ranger import vfs
+
+
+REMOTE_RETRY_DELAY = 10  # seconds before listing an unreachable remote again
 
 
 def sort_by_basename(path):
@@ -89,6 +93,7 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
     loading = False
     progressbar_supported = True
     flat = 0
+    _remote_error_time = 0
 
     filenames = None
     files = None
@@ -199,7 +204,7 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
                 weak=True, autosort=False,
             )
             self._vcs_signal_handler_installed = True
-        if self.settings.vcs_aware:
+        if self.settings.vcs_aware and not self.is_remote:
             return Vcs(self)
         return None
 
@@ -348,14 +353,40 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
 
         basename_is_rel_to = self.path if self.flat else None
 
+        if self.is_remote and not self.runnable \
+                and time() - self._remote_error_time > REMOTE_RETRY_DELAY:
+            self.runnable = True
+
         try:  # pylint: disable=too-many-nested-blocks
             if self.runnable:
                 yield
                 mypath = self.path
+                preloaded = None
 
-                self.mount_path = mount_path(mypath)
+                if self.is_remote:
+                    self.mount_path = vfs.location_root(mypath)
+                    # Ask the backend in a thread and keep yielding, so the
+                    # UI stays responsive while the network answers.
+                    job = vfs.Job(vfs.get_backend(mypath).scandir,
+                                  vfs.remote_path(mypath))
+                    while not job.wait(0.02):
+                        yield
+                    try:
+                        dir_stat, entries = job.result()
+                    except OSError as ex:
+                        self._remote_load_failed(ex)
+                        return
+                    filelist = [name for name, _ in entries]
+                    filenames = [vfs.join(mypath, name) for name in filelist]
+                    preloaded = dict((vfs.join(mypath, name), stats)
+                                     for name, stats in entries)
+                    self.load_content_mtime = dir_stat.st_mtime
+                else:
+                    self.mount_path = mount_path(mypath)
 
-                if self.flat:
+                if preloaded is not None:
+                    pass
+                elif self.flat:
                     filelist = []
                     for dirpath, dirnames, filenames in walklevel(mypath, self.flat):
                         dirlist = [
@@ -402,15 +433,18 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
 
                 has_vcschild = False
                 for name in filenames:
-                    try:
-                        file_lstat = os_lstat(name)
-                        if file_lstat.st_mode & 0o170000 == 0o120000:
-                            file_stat = os_stat(name)
-                        else:
-                            file_stat = file_lstat
-                    except OSError:
-                        file_lstat = None
-                        file_stat = None
+                    if preloaded is not None:
+                        file_stat, file_lstat = preloaded[name] or (None, None)
+                    else:
+                        try:
+                            file_lstat = os_lstat(name)
+                            if file_lstat.st_mode & 0o170000 == 0o120000:
+                                file_stat = os_stat(name)
+                            else:
+                                file_stat = file_lstat
+                        except OSError:
+                            file_lstat = None
+                            file_stat = None
                     if file_lstat and file_stat:
                         stats = (file_stat, file_lstat)
                         is_a_dir = file_stat.st_mode & 0o170000 == 0o040000
@@ -486,6 +520,18 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
             if self.vcs:
                 self.fm.ui.vcsthread.process(self)
     # pylint: enable=too-many-locals,too-many-branches,too-many-statements
+
+    def _remote_load_failed(self, error):
+        self.fm.notify('Cannot list {0}: {1}'.format(
+            self.path, getattr(error, 'strerror', None) or error), bad=True)
+        self._remote_error_time = time()
+        self.runnable = False
+        self.accessible = False
+        self.infostring = BAD_INFO
+        self.filenames = None
+        self.files_all = None
+        self.files = None
+        self.content_loaded = True
 
     def unload(self):
         self.loading = False
@@ -587,7 +633,10 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
     @lazy_property
     def size(self):  # pylint: disable=method-hidden
         try:
-            if self.fm.settings.automatically_count_files:
+            if self.is_remote:
+                # Counting would cost a network round trip per directory.
+                size = None
+            elif self.fm.settings.automatically_count_files:
                 size = len(os.listdir(self.path))
             else:
                 size = None
@@ -694,7 +743,9 @@ class Directory(  # pylint: disable=too-many-instance-attributes,too-many-public
             return True
 
         try:
-            if self.flat:
+            if self.is_remote:
+                real_mtime = vfs.stat(self.path).st_mtime
+            elif self.flat:
                 real_mtime = mtimelevel(self.path, self.flat)
             else:
                 real_mtime = os.stat(self.path).st_mtime

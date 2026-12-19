@@ -116,6 +116,9 @@ class TitleBar(Widget):
                     clr = 'directory'
 
                 bidi_basename = self.bidi_transpose(path.basename)
+                if path.basename == '/':  # the root: don't show "//"
+                    bar.add('/', clr, fixed=True, directory=path)
+                    continue
                 bar.add(bidi_basename, clr, directory=path)
                 bar.add('/', clr, fixed=True, directory=path)
 

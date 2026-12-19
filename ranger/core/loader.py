@@ -159,6 +159,65 @@ class CopyLoader(Loadable, FileManagerAware):  # pylint: disable=too-many-instan
         cwd.load_content()
 
 
+class RemoteCopyLoader(Loadable, FileManagerAware):
+    """Copies or moves files when at least one side is a remote location.
+
+    Every item is transferred in a background thread (see ranger.vfs.Job) so
+    the interface keeps responding during slow network transfers.
+    """
+    progressbar_supported = True
+
+    def __init__(self, copy_buffer, do_cut=False, overwrite=False, dest=None):
+        self.copy_buffer = tuple(copy_buffer)
+        self.do_cut = do_cut
+        self.original_copy_buffer = copy_buffer
+        self.dest = dest if dest is not None else self.fm.thistab.path
+        self.overwrite = overwrite
+        self.percent = 0
+        verb = 'moving' if do_cut else 'copying'
+        Loadable.__init__(self, self.generate(),
+                          '{0} {1} item(s) to {2}'.format(verb, len(self.copy_buffer), self.dest))
+
+    def _target(self, fobj):
+        from ranger import vfs
+        target = vfs.join(self.dest, fobj.basename)
+        if self.overwrite:
+            return target
+        candidate = target
+        number = 0
+        while vfs.exists(candidate):
+            candidate = '{0}_{1}'.format(target, number) if number else target + '_'
+            number += 1
+        return candidate
+
+    def generate(self):
+        from ranger import vfs
+        from ranger.vfs import transfer
+        if self.do_cut:
+            self.original_copy_buffer.clear()
+        total = max(1, len(self.copy_buffer))
+        for index, fobj in enumerate(self.copy_buffer):
+            target = self._target(fobj)
+            if self.do_cut:
+                job = vfs.Job(transfer.rename, fobj.path, target)
+            else:
+                job = vfs.Job(lambda src=fobj.path, dst=target: list(transfer.copy(src, dst)))
+            while not job.wait(0.05):
+                yield
+            try:
+                job.result()
+            except (OSError, IOError) as ex:
+                self.fm.notify('Cannot {0} {1}: {2}'.format(
+                    'move' if self.do_cut else 'copy', fobj.path,
+                    getattr(ex, 'strerror', None) or ex), bad=True)
+            self.percent = 100.0 * (index + 1) / total
+            yield
+        for path in set([self.dest] + [vfs.dirname(f.path) for f in self.copy_buffer]):
+            if path in self.fm.directories:
+                self.fm.directories[path].request_reload()
+        self.fm.thistab.thisdir.request_reload()
+
+
 class CommandLoader(  # pylint: disable=too-many-instance-attributes
         Loadable, SignalDispatcher, FileManagerAware):
     """Run an external command with the loader.

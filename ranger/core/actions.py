@@ -25,7 +25,7 @@ from ranger import PY3
 from ranger.container.directory import Directory
 from ranger.container.file import File
 from ranger.container.settings import ALLOWED_SETTINGS, ALLOWED_VALUES
-from ranger.core.loader import CommandLoader, CopyLoader
+from ranger.core.loader import CommandLoader, CopyLoader, Loadable, RemoteCopyLoader
 from ranger.core.shared import FileManagerAware, SettingsAware
 from ranger.core.tab import Tab
 from ranger.ext.direction import Direction
@@ -36,6 +36,9 @@ from ranger.ext.relative_symlink import relative_symlink
 from ranger.ext.rifle import squash_flags, ASK_COMMAND
 from ranger.ext.safe_path import get_safe_path
 from ranger.ext.shell_escape import shell_quote
+from ranger import vfs
+from ranger.vfs import transfer
+from ranger.vfs.transfer import remote_preview
 
 LOG = getLogger(__name__)
 
@@ -436,6 +439,21 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
         if 'c' in squash_flags(flags):
             files = [self.fm.thisfile]
 
+        working_copies = []
+        if any(f.is_remote for f in files):
+            result = self._execute_remotely(
+                files, mode, kw.get('label', kw.get('app', None)), flags)
+            if result is not None:
+                return result
+            try:
+                working_copies = self._fetch_remote_files(files)
+            except OSError as err:
+                self.notify('Cannot open remote file: {0}'.format(
+                    getattr(err, 'strerror', None) or err), bad=True)
+                return None
+            files = [File(copy.local, path_is_abs=True) if copy else fobj
+                     for fobj, copy in zip(files, working_copies)]
+
         self.signal_emit('execute.before', keywords=kw)
         filenames = [f.path for f in files]
         label = kw.get('label', kw.get('app', None))
@@ -460,6 +478,36 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 raise
         finally:
             self.signal_emit('execute.after')
+            self._sync_remote_files(working_copies)
+
+    def _fetch_remote_files(self, files):
+        """Download remote files so local programs can open them."""
+        copies = []
+        for fobj in files:
+            if not fobj.is_remote or fobj.is_directory:
+                copies.append(None)
+                continue
+            self.notify('Downloading {0}...'.format(fobj.path))
+            self.ui.redraw()
+            copies.append(transfer.fetch(fobj.path))
+        return copies
+
+    def _sync_remote_files(self, copies):
+        """Upload working copies that the program changed."""
+        for copy in copies:
+            if copy is None or not copy.changed():
+                continue
+            try:
+                copy.upload()
+            except OSError as err:
+                self.notify('Upload of {0} failed, your changes are in {1}: {2}'.format(
+                    copy.remote, copy.local, getattr(err, 'strerror', None) or err),
+                    bad=True)
+            else:
+                self.notify('Uploaded {0}'.format(copy.remote))
+                parent = self.fm.directories.get(vfs.dirname(copy.remote))
+                if parent is not None:
+                    parent.request_reload()
 
     # --------------------------
     # -- Moving Around
@@ -577,7 +625,7 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     def select_file(self, path):
         path = path.strip()
-        if self.enter_dir(os.path.dirname(path)):
+        if self.enter_dir(vfs.dirname(path)):
             self.thisdir.move_to_obj(path)
 
     def history_go(self, relative):
@@ -676,7 +724,84 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self.ui.close_taskview()
 
     def execute_command(self, cmd, **kw):
+        cwd = self.thisdir
+        if cwd is not None and cwd.is_remote and not vfs.is_root(cwd.path) \
+                and isinstance(cmd, str):
+            return self._execute_command_remotely(cmd, **kw)
         return self.run(cmd, **kw)
+
+    def _execute_command_remotely(self, cmd, **kw):
+        """Run a shell command on the machine of the current remote directory."""
+        cwd = self.thisdir
+        backend = vfs.get_backend(cwd.path)
+        # Macros like %d expand to URLs; on the remote side they are plain paths.
+        cmd = cmd.replace(vfs.prefix(cwd.path) + '/', '/')
+        argv = backend.terminal_command(cmd, cwd=vfs.remote_path(cwd.path))
+        if argv is None:
+            self.notify('Commands cannot run on {0}'.format(vfs.location_root(cwd.path)),
+                        bad=True)
+            return None
+        try:
+            return self.run(argv, **kw)
+        finally:
+            backend.invalidate()
+            cwd.request_reload()
+
+    def _remote_mimetype(self, fobj, backend):
+        if fobj.mimetype:
+            return fobj.mimetype
+        try:
+            code, out, _ = backend.run_command(
+                ['file', '--mime-type', '-Lb', vfs.remote_path(fobj.path)], timeout=10)
+        except OSError:
+            return None
+        return (out.decode('utf-8', 'replace').strip() or None) if code == 0 else None
+
+    def _execute_remotely(self, files, number, label, flags):  # pylint: disable=too-many-locals
+        """Run the program rifle picks on the remote machine itself.
+
+        Terminal programs (vim, less, ...) run there through the backend's
+        terminal command (ssh -t), so nothing is downloaded and the remote's
+        own tools and configuration are used.  Returns None when that is not
+        possible or not wanted; the caller then opens a local copy instead.
+        """
+        if self.settings.remote_open_mode != 'remote':
+            return None
+        if not all(f.is_remote for f in files) \
+                or len(set(vfs.prefix(f.path) for f in files)) != 1:
+            return None
+        backend = vfs.get_backend(files[0].path)
+        if backend.terminal_command('true') is None:
+            return None
+        paths = [vfs.remote_path(f.path) for f in files]
+        mimetype = self._remote_mimetype(files[0], backend)
+
+        chosen = None
+        for count, cmd, lbl, rule_flags in self.rifle.list_commands(paths, mimetype):
+            if label and label == lbl or not label and count == number:
+                chosen = (cmd, rule_flags)
+                break
+        else:
+            if label:  # e.g. :open_with vim; trust the remote to have it
+                chosen = ('%s "$@"' % label, '')
+        if chosen is None or chosen[0] == ASK_COMMAND:
+            return None
+        cmd, rule_flags = chosen
+        all_flags = squash_flags(rule_flags + flags)
+        if any(flag in all_flags for flag in 'ftr'):
+            return None  # GUI, background or root programs: use a local copy
+        command = self.rifle._build_command(  # pylint: disable=protected-access
+            paths, self.rifle.hook_command_preprocessing(cmd), '')
+        cwd = vfs.remote_path(files[0].dirname)
+        argv = backend.terminal_command(command, cwd=cwd)
+        try:
+            self.run(argv, flags=all_flags)
+        finally:
+            backend.invalidate()
+            parent = self.fm.directories.get(files[0].dirname)
+            if parent is not None:
+                parent.request_reload()
+        return True
 
     def edit_file(self, file=None):  # pylint: disable=redefined-builtin
         """Calls execute_file with the current file and label='editor'"""
@@ -1053,10 +1178,57 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
             inode_path = inode_path.encode('utf-8', 'backslashreplace')
         return '{0}.jpg'.format(sha512(inode_path).hexdigest())
 
+    def _get_remote_preview(self, fobj, width, height):
+        """Preview a remote file without downloading it.
+
+        Where the backend can run commands (ssh://), the local preview script
+        is piped to the remote shell and runs next to the file, so previews
+        use the remote's tools.  Otherwise the beginning of the file is shown
+        if it looks like text.  Both happen in a background thread.
+        """
+        path = fobj.path
+        data = self.previews.setdefault(path, {'loading': False})
+        if data['loading']:
+            return None
+        if 'remote' in data:
+            return data['remote']
+        data['loading'] = True
+
+        script = None
+        if self.settings.preview_script and self.settings.use_preview_script:
+            try:
+                with open(self.settings.preview_script, 'rb') as fobj_script:
+                    script = fobj_script.read()
+            except (IOError, OSError):
+                script = None
+        job = vfs.Job(remote_preview, vfs.get_backend(path), vfs.remote_path(path),
+                      width, height, script)
+
+        def generate():
+            while not job.wait(0.02):
+                yield
+            try:
+                text = job.result()
+            except (IOError, OSError):
+                text = None
+            data['remote'] = text
+            data['foundpreview'] = text is not None
+            data['loading'] = False
+            if self.thisfile is not None and self.thisfile.path == path:
+                self.ui.get_pager().set_source(text)
+                self.ui.browser.need_redraw = True
+
+        loadable = Loadable(generate(), 'Getting preview of %s' % path)
+        self.loader.add(loadable)
+        return None
+
     def get_preview(self, fobj, width, height):
         # pylint: disable=too-many-return-statements,too-many-statements
         pager = self.ui.get_pager()
         path = fobj.realpath
+
+        if fobj.is_remote:
+            return self._get_remote_preview(fobj, width, height)
 
         if not path or not os.path.exists(path):
             return None
@@ -1663,6 +1835,18 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
         """
         if dest is None:
             dest = self.thistab.path
+        if vfs.is_root(dest):
+            self.notify('Cannot paste into the list of locations.', bad=True)
+            return
+        if vfs.is_remote(dest) or any(f.is_remote for f in self.copy_buffer):
+            if not vfs.isdir(dest):
+                self.notify('Failed to paste. The destination is invalid.', bad=True)
+                return
+            self.loader.add(RemoteCopyLoader(self.copy_buffer, do_cut=self.do_cut,
+                                             overwrite=overwrite, dest=dest),
+                            append=append)
+            self.do_cut = False
+            return
         if isdir(dest):
             loadable = CopyLoader(
                 self.copy_buffer,
@@ -1680,9 +1864,11 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
         # XXX: warn when deleting mount points/unseen marked files?
         # COMPAT: old command.py use fm.delete() without arguments
         if files is None:
-            files = (fobj.path for fobj in self.thistab.get_selection())
+            files = [fobj.path for fobj in self.thistab.get_selection()]
         self.notify("Deleting {fls}!".format(fls=", ".join(files)))
-        files = [os.path.abspath(path) for path in files]
+        # Relative names are relative to the current directory, which for a
+        # remote location is not the process's working directory.
+        files = [vfs.abspath(vfs.join(self.thisdir.path, path)) for path in files]
         for path in files:
             # Untag the deleted files.
             for tag in self.fm.tags.tags:
@@ -1690,7 +1876,9 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
                     self.fm.tags.remove(tag)
         self.copy_buffer = set(fobj for fobj in self.copy_buffer if fobj.path not in files)
         for path in files:
-            if isdir(path) and not os.path.islink(path):
+            if vfs.is_remote(path):
+                self._delete_remote(path)
+            elif isdir(path) and not os.path.islink(path):
                 try:
                     shutil.rmtree(path)
                     if path in self.fm.directories:
@@ -1705,15 +1893,46 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
                     self.notify(err)
         self.thistab.ensure_correct_pointer()
 
-    def mkdir(self, name):
+    def _delete_remote(self, path):
+        if vfs.location_root(path) == path:
+            self.notify('Refusing to delete the root of {0}'.format(path), bad=True)
+            return
         try:
-            os.makedirs(os.path.join(self.thisdir.path, name))
+            transfer.remove(path)
+        except OSError as err:
+            self.notify(err, bad=True)
+            return
+        if path in self.fm.directories:
+            self.fm.directories[path].clear_signal_handlers()
+            del self.fm.directories[path]
+        parent = self.fm.directories.get(vfs.dirname(path))
+        if parent is not None:
+            parent.request_reload()
+
+    def mkdir(self, name):
+        path = vfs.join(self.thisdir.path, name)
+        try:
+            if vfs.is_remote(path):
+                transfer.mkdir(path)
+                self.thisdir.request_reload()
+            else:
+                os.makedirs(path)
         except OSError as err:
             self.notify(err)
 
     def rename(self, src, dest):
         if hasattr(src, 'path'):
             src = src.path
+
+        if vfs.is_remote(src) or vfs.is_remote(dest):
+            dest = vfs.join(self.thisdir.path, dest)
+            try:
+                transfer.rename(src, dest)
+            except OSError as err:
+                self.notify(err, bad=True)
+                return False
+            self.thisdir.request_reload()
+            return True
 
         try:
             os.makedirs(os.path.dirname(dest))
