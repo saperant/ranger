@@ -1,3 +1,5 @@
+# pylint: disable=redundant-u-string-prefix
+# u-prefixes are required for Python 2.7 / pypy2.7 compatibility (pathlib2)
 from __future__ import (absolute_import, division, print_function)
 
 import json
