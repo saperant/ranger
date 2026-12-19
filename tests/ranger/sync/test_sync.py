@@ -16,14 +16,14 @@ def write(path, text='x', mtime=None):
     parent = os.path.dirname(path)
     if not os.path.isdir(parent):
         os.makedirs(parent)
-    with open(path, 'w') as fobj:
+    with open(path, 'w') as fobj:  # pylint: disable=unspecified-encoding
         fobj.write(text)
     if mtime is not None:
         os.utime(path, (mtime, mtime))
 
 
 def read(path):
-    with open(path) as fobj:
+    with open(path) as fobj:  # pylint: disable=unspecified-encoding
         return fobj.read()
 
 
@@ -41,8 +41,8 @@ def tree(root):
     return result
 
 
-@pytest.fixture
-def dirs(tmp_path):
+@pytest.fixture(name='dirs')
+def fixture_dirs(tmp_path):
     left = str(tmp_path / 'left')
     right = str(tmp_path / 'right')
     state = str(tmp_path / 'state')
@@ -232,8 +232,8 @@ def test_job_registry():
 
 # -- with a remote side ------------------------------------------------------
 
-@pytest.fixture
-def remote(monkeypatch):
+@pytest.fixture(name='remote')
+def fixture_remote(monkeypatch):
     """ssh://test/... served by the agent running locally (no sshd needed)."""
     backend = agent.AgentBackend([sys.executable, '-c', agent.bootstrap_code()], label='test')
     # pylint: disable=protected-access
