@@ -6,7 +6,7 @@ from __future__ import (absolute_import, division, print_function)
 import re
 from grp import getgrgid
 from os import lstat, stat
-from os.path import abspath, basename, dirname, realpath, relpath, splitext, expanduser
+from os.path import realpath, splitext
 from pwd import getpwuid
 from time import time
 
@@ -20,6 +20,8 @@ from ranger.ext.shell_escape import shell_escape
 from ranger.ext import spawn
 from ranger.ext.lazy_property import lazy_property
 from ranger.ext.human_readable import human_readable
+from ranger import vfs
+from ranger.vfs import abspath, basename, dirname, relpath, expanduser
 
 # Python 2 compatibility
 try:
@@ -69,6 +71,7 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
     is_file = False
     is_fifo = False
     is_link = False
+    is_remote = False
     is_socket = False
 
     accessible = False
@@ -106,13 +109,14 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
         if not path_is_abs:
             path = abspath(path)
         self.path = path
-        self.basename = basename(path)
+        self.basename = '/' if path == '/' else basename(path)
         if basename_is_rel_to is None:
             self.relative_path = self.basename
         else:
             self.relative_path = relpath(path, basename_is_rel_to)
         self.preload = preload
         self.display_data = {}
+        self.is_remote = vfs.is_remote(path)
 
     def __repr__(self):
         return "<{0} {1}>".format(self.__class__.__name__, self.path)
@@ -190,6 +194,8 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
 
     @lazy_property
     def user(self):
+        if getattr(self.stat, 'st_owner', None):
+            return self.stat.st_owner
         try:
             return getpwuid(self.stat.st_uid)[0]
         except KeyError:
@@ -197,6 +203,8 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
 
     @lazy_property
     def group(self):
+        if getattr(self.stat, 'st_group', None):
+            return self.stat.st_group
         try:
             return getgrgid(self.stat.st_gid)[0]
         except KeyError:
@@ -270,7 +278,7 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
 
     @lazy_property
     def realpath(self):
-        if self.is_link:
+        if self.is_link and not self.is_remote:
             try:
                 return realpath(self.path)
             except OSError:
@@ -305,10 +313,13 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
             self.exists = bool(new_stat)
         else:
             try:
-                new_stat = lstat(path)
+                if self.is_remote:
+                    new_stat = vfs.stat(path, follow=False)
+                else:
+                    new_stat = lstat(path)
                 self.is_link = new_stat.st_mode & 0o170000 == 0o120000
                 if self.is_link:
-                    new_stat = stat(path)
+                    new_stat = vfs.stat(path) if self.is_remote else stat(path)
                 self.exists = True
             except OSError:
                 self.exists = False
@@ -374,7 +385,10 @@ class FileSystemObject(  # pylint: disable=too-many-instance-attributes,too-many
             self.load()
             return True
         try:
-            real_ctime = stat(self.path).st_ctime
+            if self.is_remote:
+                real_ctime = vfs.stat(self.path).st_ctime
+            else:
+                real_ctime = stat(self.path).st_ctime
         except OSError:
             real_ctime = None
         if not self.stat or self.stat.st_ctime != real_ctime:

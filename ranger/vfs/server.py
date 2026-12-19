@@ -1,0 +1,230 @@
+# This file is part of ranger, the console file manager.
+# License: GNU GPL version 3, see the file "AUTHORS" for details.
+
+"""The ranger remote agent.
+
+This is the "server half" of ranger's remote support, in the spirit of the
+VS Code remote server: ranger starts this script on the remote machine (for
+example through ``ssh host python3 -c ...``) and talks to it over the
+process's stdin/stdout with a tiny line based JSON protocol.
+
+The file must stay self contained: it may only import the Python standard
+library, it must not import anything from ranger and it has to work on both
+Python 2 and Python 3, because it is sent verbatim to machines we know
+nothing about.
+
+Protocol: every request is one line of JSON:
+
+    {"id": 1, "op": "stat", "args": {"path": "/etc"}}
+
+and every response is one line of JSON:
+
+    {"id": 1, "ok": <result>}            on success, or
+    {"id": 1, "err": [errno, "message"]} on failure.
+"""
+
+from __future__ import (absolute_import, division, print_function)
+
+import base64
+import json
+import os
+import shutil
+import stat as statmod
+import sys
+
+PROTOCOL_VERSION = 1
+
+try:
+    import pwd
+    import grp
+except ImportError:  # pragma: no cover (Windows)
+    pwd = None
+    grp = None
+
+_OWNERS = {}
+_GROUPS = {}
+
+
+def _owner(uid):
+    if uid not in _OWNERS:
+        try:
+            _OWNERS[uid] = pwd.getpwuid(uid)[0]
+        except Exception:  # pylint: disable=broad-except
+            _OWNERS[uid] = str(uid)
+    return _OWNERS[uid]
+
+
+def _group(gid):
+    if gid not in _GROUPS:
+        try:
+            _GROUPS[gid] = grp.getgrgid(gid)[0]
+        except Exception:  # pylint: disable=broad-except
+            _GROUPS[gid] = str(gid)
+    return _GROUPS[gid]
+
+
+def _stat_to_list(st):
+    return [st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid,
+            st.st_size, st.st_atime, st.st_mtime, st.st_ctime,
+            _owner(st.st_uid), _group(st.st_gid)]
+
+
+def _stat_pair(path):
+    """Return [stat, lstat] like ranger's preload tuples, or None."""
+    try:
+        lst = os.lstat(path)
+    except OSError:
+        return None
+    if statmod.S_ISLNK(lst.st_mode):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return [None, _stat_to_list(lst)]
+        return [_stat_to_list(st), _stat_to_list(lst)]
+    lst_list = _stat_to_list(lst)
+    return [lst_list, lst_list]
+
+
+def op_hello(**_):
+    return {
+        'protocol': PROTOCOL_VERSION,
+        'python': sys.version.split()[0],
+        'platform': sys.platform,
+        'home': os.path.expanduser('~'),
+    }
+
+
+def op_stat(path, follow=True):
+    return _stat_to_list(os.stat(path) if follow else os.lstat(path))
+
+
+def op_scandir(path):
+    names = os.listdir(path)
+    entries = []
+    for name in names:
+        full = os.path.join(path, name)
+        entries.append([name, _stat_pair(full)])
+    return {'stat': _stat_to_list(os.stat(path)), 'entries': entries}
+
+
+def op_readlink(path):
+    return os.readlink(path)
+
+
+def op_realpath(path):
+    return os.path.realpath(path)
+
+
+def op_read(path, offset=0, size=-1):
+    with open(path, 'rb') as fobj:
+        fobj.seek(offset)
+        data = fobj.read(size)
+    return base64.b64encode(data).decode('ascii')
+
+
+def op_write(path, data, append=False):
+    with open(path, 'ab' if append else 'wb') as fobj:
+        fobj.write(base64.b64decode(data.encode('ascii')))
+    return True
+
+
+def op_mkdir(path, parents=False):
+    if parents:
+        os.makedirs(path)
+    else:
+        os.mkdir(path)
+    return True
+
+
+def op_touch(path):
+    with open(path, 'ab'):
+        os.utime(path, None)
+    return True
+
+
+def op_rename(src, dest):
+    parent = os.path.dirname(dest)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    os.rename(src, dest)
+    return True
+
+
+def op_remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
+    return True
+
+
+def op_copy(src, dest):
+    if os.path.isdir(src) and not os.path.islink(src):
+        shutil.copytree(src, dest, symlinks=True)
+    else:
+        shutil.copy2(src, dest)
+    return True
+
+
+def op_chmod(path, mode):
+    os.chmod(path, mode)
+    return True
+
+
+OPS = dict((name[3:], func) for name, func in list(globals().items())
+           if name.startswith('op_'))
+
+
+def _decode_str(value):
+    """On Python 2, json gives us unicode; turn it into a native str."""
+    # pylint: disable=undefined-variable
+    if sys.version_info[0] < 3 and isinstance(value, unicode):  # noqa: F821
+        return value.encode(sys.getfilesystemencoding() or 'utf-8', 'replace')
+    return value
+
+
+def handle(line):
+    try:
+        request = json.loads(line)
+    except ValueError:
+        return {'id': None, 'err': [0, 'malformed request']}
+    rid = request.get('id')
+    func = OPS.get(request.get('op'))
+    if func is None:
+        return {'id': rid, 'err': [0, 'unknown operation %r' % request.get('op')]}
+    args = dict((str(k), _decode_str(v)) for k, v in request.get('args', {}).items())
+    try:
+        return {'id': rid, 'ok': func(**args)}
+    except EnvironmentError as ex:
+        return {'id': rid, 'err': [ex.errno or 0, ex.strerror or str(ex)]}
+    except Exception as ex:  # pylint: disable=broad-except
+        return {'id': rid, 'err': [0, '%s: %s' % (type(ex).__name__, ex)]}
+
+
+def _streams():
+    if sys.version_info[0] >= 3:
+        import io  # pylint: disable=import-outside-toplevel
+        # surrogateescape keeps undecodable file names round-trippable.
+        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding='utf-8',
+                                 errors='surrogateescape')
+        stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8',
+                                  errors='surrogateescape', line_buffering=True)
+        return stdin, stdout
+    return sys.stdin, sys.stdout
+
+
+def main():
+    stdin, stdout = _streams()
+    while True:
+        line = stdin.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        stdout.write(json.dumps(handle(line)) + '\n')
+        stdout.flush()
+
+
+if __name__ == '__main__':
+    main()

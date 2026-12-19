@@ -561,7 +561,38 @@ sample plugins in the F</usr/share/doc/ranger/examples/> directory, including a
 hello-world plugin that describes this procedure.
 
 
+=head2 REMOTE LOCATIONS
 
+ranger can browse other machines and storage services, much like a remote
+window of VS Code: the user interface runs locally while a I<backend> answers
+file system questions.  Remote paths are URLs:
+
+=over
+
+=item C<ssh://[user@]host[:port]/path>
+
+ranger starts a small agent (a self contained Python script, sent along with
+the command, nothing to install) through ssh and talks to it over the pipe.
+Configure the connection with I<remote_ssh_command> and I<remote_python>.
+
+=item C<rclone://remote/path>
+
+Any remote configured with C<rclone config>: SMB, FTP, SFTP, WebDAV, S3,
+Google Drive and everything else rclone supports.
+
+=back
+
+Use C<:cd ssh://host/etc> to go somewhere directly or add remotes with
+C<:remote_add>.  When remotes are configured, moving left from "/" shows the
+list of locations: "/" next to every remote.
+
+You can browse, copy and move between locations with yy/dd/pp, rename,
+create and delete files.  Opening a remote file downloads it into the cache
+directory, opens the local copy and uploads it again if a program running in
+the foreground changed it.  Not yet supported on remote locations: file
+previews, shell commands running on the remote side, bulkrename and flat
+mode.  Shell commands started while a remote location is open run in an
+empty local directory.
 
 =head1 KEY BINDINGS
 
@@ -1242,6 +1273,28 @@ the content.
 When line_numbers is set to relative, show 0 on the current line if
 true or show the absolute number of the current line when false.
 
+=item remote_python [string]
+
+The Python interpreter that runs ranger's agent on I<ssh://> remotes.  Python
+2.6+ and 3.x work.  Default: C<python3>.
+
+=item remote_rclone_remotes [bool]
+
+List every remote of rclone's configuration in the locations list next to
+"/".  See L</REMOTE LOCATIONS>.
+
+=item remote_ssh_command [string]
+
+The command used to connect to I<ssh://> remotes.  ranger appends the port,
+user, host and the agent's start command.  ranger can't answer password
+prompts, so the default enables BatchMode: use keys, an ssh-agent or a
+ControlMaster connection.
+
+=item remote_ssh_hosts [bool]
+
+List the hosts of F<~/.ssh/config> (without wildcards) in the locations list
+next to "/".  See L</REMOTE LOCATIONS>.
+
 =item renumber_tabs_on_tab_close [bool]
 
 After closing a tab the tabs will automatically renumber if true.
@@ -1843,6 +1896,18 @@ Like C<quitall>, except will force quit even if tasks are in progress.
 
 Change the link destination of the current symlink file to <newpath>. First
 <tab> will load the original link.
+
+=item remote_add I<name> I<url>
+
+Add a remote location, shown next to "/" when you move left from the root
+directory.  I<url> is C<ssh://[user@]host[:port]/path> or
+C<rclone://remote/path>.  Entering the remote from the locations list starts
+at I<path>.  The remote can also be reached as C<ssh://name/>.  Put these
+commands into your F<rc.conf> to keep them.  See L</REMOTE LOCATIONS>.
+
+=item remote_remove I<name>
+
+Remove a remote location added with C<remote_add> and close its connection.
 
 =item rename I<newname>
 

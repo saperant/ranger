@@ -55,6 +55,8 @@ class File(FileSystemObject):
     def firstbytes(self):
         if self._firstbytes is not None:
             return self._firstbytes
+        if self.is_remote:
+            return None
         try:
             with open(self.path, 'rb') as fobj:
                 self._firstbytes = set(fobj.read(N_FIRST_BYTES))
@@ -70,6 +72,8 @@ class File(FileSystemObject):
 
     def has_preview(self):  # pylint: disable=too-many-return-statements
         if not self.fm.settings.preview_files:
+            return False
+        if self.is_remote:  # TODO: preview remote files from a cached copy
             return False
         if self.is_socket or self.is_fifo or self.is_device:
             return False

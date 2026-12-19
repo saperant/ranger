@@ -746,6 +746,10 @@ class delete(Command):
         from functools import partial
 
         def is_directory_with_files(path):
+            from ranger import vfs
+            path = vfs.join(self.fm.thisdir.path, path)
+            if vfs.is_remote(path):
+                return vfs.isdir(path)  # don't count remote files, just ask
             return os.path.isdir(path) and not os.path.islink(path) and len(os.listdir(path)) > 0
 
         if self.rest(1):
@@ -804,6 +808,10 @@ class trash(Command):
         from functools import partial
 
         def is_directory_with_files(path):
+            from ranger import vfs
+            path = vfs.join(self.fm.thisdir.path, path)
+            if vfs.is_remote(path):
+                return vfs.isdir(path)  # don't count remote files, just ask
             return os.path.isdir(path) and not os.path.islink(path) and len(os.listdir(path)) > 0
 
         if self.rest(1):
@@ -1019,6 +1027,15 @@ class mkdir(Command):
     def execute(self):
         from os.path import join, expanduser, lexists
         from os import makedirs
+        from ranger import vfs
+
+        if self.fm.thisdir.is_remote:
+            dirname = vfs.join(self.fm.thisdir.path, self.rest(1))
+            if vfs.exists(dirname):
+                self.fm.notify("file/directory exists!", bad=True)
+            else:
+                self.fm.mkdir(self.rest(1))
+            return
 
         dirname = join(self.fm.thisdir.path, expanduser(self.rest(1)))
         if not lexists(dirname):
@@ -1039,6 +1056,22 @@ class touch(Command):
     def execute(self):
         from os.path import join, expanduser, lexists, dirname
         from os import makedirs
+        from ranger import vfs
+        from ranger.vfs import transfer
+
+        if self.fm.thisdir.is_remote:
+            fname = vfs.join(self.fm.thisdir.path, self.rest(1))
+            if vfs.exists(fname):
+                self.fm.notify("file/directory exists!", bad=True)
+                return
+            try:
+                if not vfs.exists(vfs.dirname(fname)):
+                    transfer.mkdir(vfs.dirname(fname))
+                transfer.touch(fname)
+            except OSError as err:
+                self.fm.notify(err, bad=True)
+            self.fm.thisdir.request_reload()
+            return
 
         fname = join(self.fm.thisdir.path, expanduser(self.rest(1)))
         dirname = dirname(fname)
@@ -1130,7 +1163,12 @@ class rename(Command):
         if new_name == self.fm.thisfile.relative_path:
             return None
 
-        if access(new_name, os.F_OK):
+        if self.fm.thisdir.is_remote:
+            from ranger import vfs
+            new_name = vfs.join(self.fm.thisdir.path, new_name)
+            if vfs.exists(new_name):
+                return self.fm.notify("Can't rename: file already exists!", bad=True)
+        elif access(new_name, os.F_OK):
             return self.fm.notify("Can't rename: file already exists!", bad=True)
 
         if self.fm.rename(self.fm.thisfile, new_name):
@@ -1250,6 +1288,10 @@ class bulkrename(Command):
         from ranger.container.file import File
         from ranger.ext.shell_escape import shell_escape as esc
 
+        if self.fm.thisdir.is_remote:
+            self.fm.notify("bulkrename does not work on remote locations yet", bad=True)
+            return
+
         # Create and edit the file list
         filenames = [f.relative_path for f in self.fm.thistab.get_selection()]
         with tempfile.NamedTemporaryFile(delete=False) as listfile:
@@ -1322,6 +1364,53 @@ class bulkrename(Command):
                 self.fm.tags.dump()
         else:
             fm.notify("files have not been retagged")
+
+
+class remote_add(Command):
+    """:remote_add <name> <url>
+
+    Add a remote location.  It is listed next to "/" when you move left from
+    the root directory.  Examples:
+
+        :remote_add work ssh://me@work.example.com:2222/home/me
+        :remote_add nas rclone://nas/
+    """
+
+    def execute(self):
+        from ranger import vfs
+        name, url = self.arg(1), self.rest(2)
+        if not name or not url:
+            return self.fm.notify('Syntax: remote_add <name> <url>', bad=True)
+        if not vfs.is_remote(url) or vfs.is_root(url):
+            return self.fm.notify(
+                'Not a remote URL: {0} (supported: {1})'.format(
+                    url, ', '.join(s + '://' for s in vfs.SCHEMES)), bad=True)
+        vfs.add_remote(name, url)
+        if vfs.ROOT in self.fm.directories:
+            self.fm.directories[vfs.ROOT].request_reload()
+        return None
+
+
+class remote_remove(Command):
+    """:remote_remove <name>
+
+    Remove a remote location added with :remote_add and close its connection.
+    """
+
+    def execute(self):
+        from ranger import vfs
+        name = self.arg(1)
+        if name not in [n for n, _ in vfs.remotes()]:
+            return self.fm.notify('No remote named {0}'.format(name), bad=True)
+        vfs.remove_remote(name)
+        if vfs.ROOT in self.fm.directories:
+            self.fm.directories[vfs.ROOT].request_reload()
+        return None
+
+    def tab(self, tabnum):
+        from ranger import vfs
+        return (self.start(1) + name for name, _ in vfs.remotes()
+                if name.startswith(self.arg(1)))
 
 
 class relink(Command):

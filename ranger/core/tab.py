@@ -4,7 +4,9 @@
 from __future__ import (absolute_import, division, print_function)
 
 import os
-from os.path import abspath, normpath, join, expanduser, isdir, dirname
+
+from ranger import vfs
+from ranger.vfs import abspath, normpath, join, expanduser, isdir, dirname
 
 from ranger import PY3
 from ranger.container import settings
@@ -87,6 +89,11 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
             try:
                 return self.pathway[level - 1]
             except IndexError:
+                # Above "/" (or a remote's root) lies the list of locations.
+                if self.pathway and level - 1 == -len(self.pathway) - 1 \
+                        and not vfs.is_root(self.pathway[0].path) \
+                        and vfs.locations_enabled():
+                    return self.fm.get_directory(vfs.ROOT)
                 return None
         else:
             directory = self.thisdir
@@ -131,6 +138,7 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
         self.history.rebase(other_history)
 
     def enter_dir(self, path, history=True):
+        # pylint: disable=too-many-branches,too-many-statements
         """Enter given path"""
         # TODO: Ensure that there is always a self.thisdir
         if path is None:
@@ -145,18 +153,42 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
         previous = self.thisdir
 
         # get the absolute path
-        path = normpath(join(self.path, expanduser(path)))
+        target = join(self.path, expanduser(path))
+        if self._climbs_above_root(path):
+            target = vfs.ROOT
+        path = normpath(target)
+        if previous is not None and vfs.is_root(previous.path):
+            # Entering a remote from the locations list: start where the
+            # user configured it to start, e.g. ssh://host/home/me
+            path = vfs.start_path(path)
         selectfile = None
 
         if not isdir(path):
             selectfile = path
             path = dirname(path)
+            if vfs.is_remote(path) and not isdir(path):
+                try:
+                    vfs.stat(path)
+                    reason = 'not a directory'
+                except OSError as ex:
+                    reason = ex.strerror or str(ex)
+                self.fm.notify('Cannot enter {0}: {1}'.format(path, reason), bad=True)
+                return True
         new_thisdir = self.fm.get_directory(path)
 
-        try:
-            os.chdir(path)
-        except OSError:
-            return True
+        if not vfs.is_remote(path):
+            try:
+                os.chdir(path)
+            except OSError:
+                return True
+        else:
+            # Shell commands and relative paths must never hit the local
+            # directory we came from, so park the process in an empty one.
+            from ranger.vfs.transfer import neutral_cwd
+            try:
+                os.chdir(neutral_cwd())
+            except OSError:
+                pass
         self.path = path
         self.thisdir = new_thisdir
 
@@ -166,6 +198,9 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
         # on the path to the current directory.
         if path == '/':
             self.pathway = (self.fm.get_directory('/'), )
+        elif vfs.is_remote(path):
+            self.pathway = tuple(self.fm.get_directory(comp)
+                                 for comp in vfs.components(path))
         else:
             pathway = []
             currentpath = '/'
@@ -175,6 +210,9 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
             self.pathway = tuple(pathway)
 
         self.assign_cursor_positions_for_subdirs()
+        if not vfs.is_root(path) and vfs.locations_enabled():
+            # Point the locations list at the location we are in.
+            self.fm.get_directory(vfs.ROOT).move_to_obj(self.pathway[0])
 
         # set the current file.
         self.thisdir.sort_directories_first = self.fm.settings.sort_directories_first
@@ -196,6 +234,15 @@ class Tab(FileManagerAware, SettingsAware):  # pylint: disable=too-many-instance
         self.fm.signal_emit('cd', previous=previous, new=self.thisdir)
 
         return True
+
+    def _climbs_above_root(self, path):
+        """Does a relative path like '../..' lead above the location root?"""
+        if not vfs.locations_enabled() or vfs.is_root(self.path):
+            return False
+        comps = [c for c in path.split('/') if c and c != '.']
+        if not comps or any(c != '..' for c in comps):
+            return False
+        return len(comps) > vfs.depth(self.path)
 
     def __repr__(self):
         return "<Tab '%s'>" % self.thisdir
