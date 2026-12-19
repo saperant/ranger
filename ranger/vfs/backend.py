@@ -69,6 +69,18 @@ class Backend(object):
     def close(self):
         pass
 
+    # -- running commands on the other side ------------------------------------
+
+    def run_command(self, argv, cwd=None, stdin=None, timeout=30):
+        # pylint: disable=unused-argument
+        """Run a non-interactive command there: (exit code, stdout, stderr)"""
+        raise OSError(errno.ENOTSUP, 'Running commands is not supported here')
+
+    def terminal_command(self, command, cwd=None):  # pylint: disable=unused-argument
+        """A local argv that runs a shell command there, attached to our
+        terminal (for vim, less, a shell, ...), or None if impossible."""
+        return None
+
     # -- cached public API ---------------------------------------------------
 
     def stat(self, path, follow=True):

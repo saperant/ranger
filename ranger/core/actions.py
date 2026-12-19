@@ -25,7 +25,7 @@ from ranger import PY3
 from ranger.container.directory import Directory
 from ranger.container.file import File
 from ranger.container.settings import ALLOWED_SETTINGS, ALLOWED_VALUES
-from ranger.core.loader import CommandLoader, CopyLoader, RemoteCopyLoader
+from ranger.core.loader import CommandLoader, CopyLoader, Loadable, RemoteCopyLoader
 from ranger.core.shared import FileManagerAware, SettingsAware
 from ranger.core.tab import Tab
 from ranger.ext.direction import Direction
@@ -38,6 +38,7 @@ from ranger.ext.safe_path import get_safe_path
 from ranger.ext.shell_escape import shell_quote
 from ranger import vfs
 from ranger.vfs import transfer
+from ranger.vfs.transfer import remote_preview
 
 LOG = getLogger(__name__)
 
@@ -440,6 +441,10 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
         working_copies = []
         if any(f.is_remote for f in files):
+            result = self._execute_remotely(
+                files, mode, kw.get('label', kw.get('app', None)), flags)
+            if result is not None:
+                return result
             try:
                 working_copies = self._fetch_remote_files(files)
             except OSError as err:
@@ -719,7 +724,84 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self.ui.close_taskview()
 
     def execute_command(self, cmd, **kw):
+        cwd = self.thisdir
+        if cwd is not None and cwd.is_remote and not vfs.is_root(cwd.path) \
+                and isinstance(cmd, str):
+            return self._execute_command_remotely(cmd, **kw)
         return self.run(cmd, **kw)
+
+    def _execute_command_remotely(self, cmd, **kw):
+        """Run a shell command on the machine of the current remote directory."""
+        cwd = self.thisdir
+        backend = vfs.get_backend(cwd.path)
+        # Macros like %d expand to URLs; on the remote side they are plain paths.
+        cmd = cmd.replace(vfs.prefix(cwd.path) + '/', '/')
+        argv = backend.terminal_command(cmd, cwd=vfs.remote_path(cwd.path))
+        if argv is None:
+            self.notify('Commands cannot run on {0}'.format(vfs.location_root(cwd.path)),
+                        bad=True)
+            return None
+        try:
+            return self.run(argv, **kw)
+        finally:
+            backend.invalidate()
+            cwd.request_reload()
+
+    def _remote_mimetype(self, fobj, backend):
+        if fobj.mimetype:
+            return fobj.mimetype
+        try:
+            code, out, _ = backend.run_command(
+                ['file', '--mime-type', '-Lb', vfs.remote_path(fobj.path)], timeout=10)
+        except OSError:
+            return None
+        return (out.decode('utf-8', 'replace').strip() or None) if code == 0 else None
+
+    def _execute_remotely(self, files, number, label, flags):  # pylint: disable=too-many-locals
+        """Run the program rifle picks on the remote machine itself.
+
+        Terminal programs (vim, less, ...) run there through the backend's
+        terminal command (ssh -t), so nothing is downloaded and the remote's
+        own tools and configuration are used.  Returns None when that is not
+        possible or not wanted; the caller then opens a local copy instead.
+        """
+        if self.settings.remote_open_mode != 'remote':
+            return None
+        if not all(f.is_remote for f in files) \
+                or len(set(vfs.prefix(f.path) for f in files)) != 1:
+            return None
+        backend = vfs.get_backend(files[0].path)
+        if backend.terminal_command('true') is None:
+            return None
+        paths = [vfs.remote_path(f.path) for f in files]
+        mimetype = self._remote_mimetype(files[0], backend)
+
+        chosen = None
+        for count, cmd, lbl, rule_flags in self.rifle.list_commands(paths, mimetype):
+            if label and label == lbl or not label and count == number:
+                chosen = (cmd, rule_flags)
+                break
+        else:
+            if label:  # e.g. :open_with vim; trust the remote to have it
+                chosen = ('%s "$@"' % label, '')
+        if chosen is None or chosen[0] == ASK_COMMAND:
+            return None
+        cmd, rule_flags = chosen
+        all_flags = squash_flags(rule_flags + flags)
+        if any(flag in all_flags for flag in 'ftr'):
+            return None  # GUI, background or root programs: use a local copy
+        command = self.rifle._build_command(  # pylint: disable=protected-access
+            paths, self.rifle.hook_command_preprocessing(cmd), '')
+        cwd = vfs.remote_path(files[0].dirname)
+        argv = backend.terminal_command(command, cwd=cwd)
+        try:
+            self.run(argv, flags=all_flags)
+        finally:
+            backend.invalidate()
+            parent = self.fm.directories.get(files[0].dirname)
+            if parent is not None:
+                parent.request_reload()
+        return True
 
     def edit_file(self, file=None):  # pylint: disable=redefined-builtin
         """Calls execute_file with the current file and label='editor'"""
@@ -1096,10 +1178,57 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
             inode_path = inode_path.encode('utf-8', 'backslashreplace')
         return '{0}.jpg'.format(sha512(inode_path).hexdigest())
 
+    def _get_remote_preview(self, fobj, width, height):
+        """Preview a remote file without downloading it.
+
+        Where the backend can run commands (ssh://), the local preview script
+        is piped to the remote shell and runs next to the file, so previews
+        use the remote's tools.  Otherwise the beginning of the file is shown
+        if it looks like text.  Both happen in a background thread.
+        """
+        path = fobj.path
+        data = self.previews.setdefault(path, {'loading': False})
+        if data['loading']:
+            return None
+        if 'remote' in data:
+            return data['remote']
+        data['loading'] = True
+
+        script = None
+        if self.settings.preview_script and self.settings.use_preview_script:
+            try:
+                with open(self.settings.preview_script, 'rb') as fobj_script:
+                    script = fobj_script.read()
+            except (IOError, OSError):
+                script = None
+        job = vfs.Job(remote_preview, vfs.get_backend(path), vfs.remote_path(path),
+                      width, height, script)
+
+        def generate():
+            while not job.wait(0.02):
+                yield
+            try:
+                text = job.result()
+            except (IOError, OSError):
+                text = None
+            data['remote'] = text
+            data['foundpreview'] = text is not None
+            data['loading'] = False
+            if self.thisfile is not None and self.thisfile.path == path:
+                self.ui.get_pager().set_source(text)
+                self.ui.browser.need_redraw = True
+
+        loadable = Loadable(generate(), 'Getting preview of %s' % path)
+        self.loader.add(loadable)
+        return None
+
     def get_preview(self, fobj, width, height):
         # pylint: disable=too-many-return-statements,too-many-statements
         pager = self.ui.get_pager()
         path = fobj.realpath
+
+        if fobj.is_remote:
+            return self._get_remote_preview(fobj, width, height)
 
         if not path or not os.path.exists(path):
             return None

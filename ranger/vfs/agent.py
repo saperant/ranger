@@ -32,6 +32,16 @@ from ranger.vfs.backend import Backend
 
 _ERRORS = 'surrogateescape' if sys.version_info[0] >= 3 else 'replace'
 
+# Programs run through rifle expect $EDITOR and $PAGER; give the remote side
+# sensible defaults without overriding the remote user's own choice.
+REMOTE_ENV = (': "${EDITOR:=${VISUAL:-vi}}" "${PAGER:=less}"; '
+              'export EDITOR PAGER; ')
+
+
+def shell_quote(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
 DEFAULT_SSH_COMMAND = ('ssh -T -o BatchMode=yes -o ConnectTimeout=10 '
                        '-o ServerAliveInterval=15')
 
@@ -178,6 +188,12 @@ class AgentBackend(Backend):
                   append=append)
         self.invalidate(path)
 
+    def run_command(self, argv, cwd=None, stdin=None, timeout=30):
+        """Run a non-interactive command remotely: (exit code, stdout bytes, stderr)"""
+        result = self.call('exec', argv=list(argv), cwd=cwd, timeout=timeout,
+                           stdin=base64.b64encode(stdin).decode('ascii') if stdin else None)
+        return result['rc'], base64.b64decode(result['out']), result['err']
+
     def realpath(self, path):
         return self.call('realpath', path=path)
 
@@ -247,6 +263,16 @@ class SSHBackend(AgentBackend):
             argv += ['-p', port]
         if user:
             argv += ['-l', user]
+        self.ssh_argv = argv + ['--', host]
         python = _setting('remote_python', 'python3')
-        argv += ['--', host, "%s -c '%s'" % (python, bootstrap_code())]
+        argv = self.ssh_argv + ["%s -c '%s'" % (python, bootstrap_code())]
         AgentBackend.__init__(self, argv, label=authority)
+
+    def terminal_command(self, command, cwd=None):
+        # Same connection settings, but with a terminal (-t instead of -T).
+        argv = [arg for arg in self.ssh_argv if arg != '-T']
+        argv.insert(1, '-t')
+        script = REMOTE_ENV + command
+        if cwd:
+            script = 'cd %s && %s' % (shell_quote(cwd), script)
+        return argv + ['exec sh -c %s' % shell_quote(script)]

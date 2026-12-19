@@ -30,9 +30,12 @@ import json
 import os
 import shutil
 import stat as statmod
+import subprocess
 import sys
+import threading
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+MAX_OUTPUT = 4 * 1024 * 1024
 
 try:
     import pwd
@@ -169,6 +172,26 @@ def op_copy(src, dest):
 def op_chmod(path, mode):
     os.chmod(path, mode)
     return True
+
+
+def op_exec(argv, cwd=None, stdin=None, timeout=30):
+    """Run a non-interactive command and return its exit code and output.
+
+    stdin and stdout travel base64 encoded; output is capped at MAX_OUTPUT.
+    """
+    proc = subprocess.Popen(  # pylint: disable=consider-using-with
+        argv, cwd=cwd or None, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, close_fds=True)
+    timer = threading.Timer(timeout, proc.kill)
+    timer.start()
+    try:
+        out, err = proc.communicate(
+            base64.b64decode(stdin.encode('ascii')) if stdin else None)
+    finally:
+        timer.cancel()
+    return {'rc': proc.returncode,
+            'out': base64.b64encode(out[:MAX_OUTPUT]).decode('ascii'),
+            'err': err[-2000:].decode('utf-8', 'replace')}
 
 
 OPS = dict((name[3:], func) for name, func in list(globals().items())

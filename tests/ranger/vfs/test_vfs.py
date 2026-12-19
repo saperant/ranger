@@ -211,3 +211,58 @@ def test_rclone_helpers():
     assert rclone.RcloneBackend('nas').target('/') == 'nas:'
     st = rclone.entry_stat({'IsDir': True, 'Size': -1})
     assert stat.S_ISDIR(st.st_mode) and st.st_size == 0
+
+
+# -- running commands remotely ------------------------------------------------
+
+def test_agent_run_command(backend, tmp_path):
+    code, out, _ = backend.run_command(['sh', '-c', 'pwd; cat'], cwd=str(tmp_path),
+                                       stdin=b'piped')
+    assert code == 0
+    assert out == (str(tmp_path) + '\npiped').encode()
+    code, _, err = backend.run_command(['sh', '-c', 'echo oops >&2; exit 3'])
+    assert code == 3 and 'oops' in err
+    code, _, _ = backend.run_command(['sleep', '5'], timeout=0.5)
+    assert code != 0  # killed
+
+
+def test_ssh_terminal_command(tmp_path):
+    import subprocess  # pylint: disable=import-outside-toplevel
+    backend = agent.SSHBackend('me@example.com')
+    argv = backend.terminal_command('vim "$@"', cwd='/tmp')
+    assert argv[:2] == ['ssh', '-t'] and '-T' not in argv
+    assert argv[-2] == 'example.com'
+    assert argv[-1].startswith('exec sh -c ')
+
+    # Run the last argument the way the remote login shell would.
+    odd = tmp_path / "it's here"
+    odd.mkdir()
+    remote = backend.terminal_command('echo "$EDITOR"; pwd', cwd=str(odd))[-1]
+    out = subprocess.check_output(['sh', '-c', remote],
+                                  env={'PATH': os.environ.get('PATH', '/bin:/usr/bin')})
+    assert out.decode().splitlines() == ['vi', str(odd)]
+
+
+def test_rclone_has_no_terminal():
+    assert rclone.RcloneBackend('nas').terminal_command('ls') is None
+
+
+def test_remote_preview(backend, tmp_path):
+    (tmp_path / 'a.txt').write_text(u'line one\n')
+    (tmp_path / 'b.bin').write_bytes(b'\x00\x01\x02')
+    path = str(tmp_path / 'a.txt')
+    # without a script: the file's first bytes
+    assert transfer.remote_preview(backend, path, 80, 24) == u'line one\n'
+    assert transfer.remote_preview(backend, str(tmp_path / 'b.bin'), 80, 24) is None
+    # with a script: it runs on the remote side, with scope.sh's exit codes
+    script = b'echo "preview of $1 at ${2}x$3"; exit 5\n'
+    assert transfer.remote_preview(backend, path, 80, 24, script) == \
+        u'preview of %s at 80x24\n' % path
+    assert transfer.remote_preview(backend, path, 80, 24, b'exit 1') is None
+    assert transfer.remote_preview(backend, path, 80, 24, b'exit 2') == u'line one\n'
+
+
+def test_script_interpreter():
+    assert transfer.script_interpreter(b'#!/usr/bin/env bash\nset -o pipefail') == 'bash'
+    assert transfer.script_interpreter(b'#!/bin/zsh -f\n') == 'zsh'
+    assert transfer.script_interpreter(b'echo hi') == 'sh'
