@@ -68,6 +68,10 @@ class LocalBackend(Backend):
         else:
             shutil.copy2(src, dest)
 
+    def set_mtime(self, path, mtime):
+        os.utime(path, (mtime, mtime))
+        return True
+
     def download(self, path, local_path):
         shutil.copy2(path, local_path)
 

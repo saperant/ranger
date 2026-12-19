@@ -66,6 +66,40 @@ class Backend(object):
     def _copy(self, src, dest):
         raise OSError(errno.ENOTSUP, 'Copying inside this location is not supported')
 
+    def set_mtime(self, path, mtime):  # pylint: disable=unused-argument
+        """Set a file's modification time.  Returns False if unsupported."""
+        return False
+
+    def walk(self, path):
+        """Everything below a directory: {relative path: lstat}.
+
+        Unreadable directories are reported in a second return value, a
+        list of (relative path, error message), instead of aborting.
+        Backends that can list a whole tree in one request override this.
+        """
+        result = {}
+        errors = []
+        pending = ['']
+        while pending:
+            rel = pending.pop()
+            try:
+                _, entries = self._scandir(posixpath.join(path, rel) if rel else path)
+            except OSError as ex:
+                if not rel:
+                    raise
+                errors.append((rel, ex.strerror or str(ex)))
+                continue
+            for name, stats in entries:
+                child = posixpath.join(rel, name) if rel else name
+                if stats is None:
+                    errors.append((child, 'cannot stat'))
+                    continue
+                lst = stats[1]
+                result[child] = lst
+                if is_dir_stat(lst):
+                    pending.append(child)
+        return result, errors
+
     def close(self):
         pass
 

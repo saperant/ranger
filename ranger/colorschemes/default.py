@@ -153,6 +153,14 @@ class Default(ColorScheme):
                 else:
                     bg = self.progress_bar_color
 
+        if context.in_syncview and not context.selected:
+            if context.vcsconflict:
+                fg = magenta
+            elif context.bad:
+                fg = red
+            elif context.good:
+                fg = green
+
         if context.vcsfile and not context.selected:
             attr &= ~bold
             if context.vcsconflict:

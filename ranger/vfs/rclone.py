@@ -18,6 +18,7 @@ import errno
 import json
 import re
 import subprocess
+import time
 
 from ranger.vfs.backend import Backend, synthetic_stat
 
@@ -126,6 +127,21 @@ class RcloneBackend(Backend):
 
     def _copy(self, src, dest):
         self.run('copyto', self.target(src), self.target(dest))
+
+    def set_mtime(self, path, mtime):
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(int(mtime)))
+        fraction = ('%.6f' % (mtime - int(mtime)))[1:]
+        self.run('touch', '--no-create', '--timestamp', stamp + fraction, self.target(path))
+        self.invalidate(path)
+        return True
+
+    def walk(self, path):
+        """``rclone lsjson -R``: the whole tree in one request."""
+        out = self.run('lsjson', '-R', self.target(path))
+        result = {}
+        for entry in json.loads(out.decode('utf-8')):
+            result[entry['Path']] = entry_stat(entry)
+        return result, []
 
 
 def list_remotes(executable='rclone'):

@@ -7,7 +7,7 @@ from __future__ import (absolute_import, division, print_function)
 CONTEXT_KEYS = [
     'reset', 'error', 'badinfo',
     'in_browser', 'in_statusbar', 'in_titlebar', 'in_console',
-    'in_pager', 'in_taskview',
+    'in_pager', 'in_taskview', 'in_syncview',
     'active_pane', 'inactive_pane',
     'directory', 'file', 'hostname',
     'executable', 'media', 'link', 'fifo', 'socket', 'device',
