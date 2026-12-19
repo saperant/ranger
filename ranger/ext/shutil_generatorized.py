@@ -15,11 +15,16 @@ __all__ = ["copyfileobj", "copyfileobj_range", "copyfile", "copystat", "copy2", 
 BLOCK_SIZE = 16 * 1024
 
 
+def _safe_mode(mode):
+    """Strip setuid/setgid/sticky bits to prevent privilege escalation."""
+    return mode & ~(stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX)
+
+
 if sys.version_info < (3, 3):
     def copystat(src, dst):
         """Copy all stat info (mode bits, atime, mtime, flags) from src to dst"""
         st = os.stat(src)  # pylint: disable=invalid-name
-        mode = stat.S_IMODE(st.st_mode)
+        mode = _safe_mode(stat.S_IMODE(st.st_mode))
         if hasattr(os, 'utime'):
             try:
                 os.utime(dst, (st.st_atime, st.st_mtime))
@@ -66,7 +71,7 @@ else:
                 return _nop
 
         st = lookup("stat")(src, follow_symlinks=follow)  # pylint: disable=invalid-name
-        mode = stat.S_IMODE(st.st_mode)
+        mode = _safe_mode(stat.S_IMODE(st.st_mode))
         try:
             lookup("utime")(dst, ns=(st.st_atime_ns, st.st_mtime_ns),
                             follow_symlinks=follow)
