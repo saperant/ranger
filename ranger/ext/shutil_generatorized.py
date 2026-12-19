@@ -149,6 +149,9 @@ def copyfile(src, dst):
             if stat.S_ISFIFO(st.st_mode):
                 raise SpecialFileError("`%s` is a named pipe" % fn)
 
+    if os.path.islink(dst):
+        raise Error("`%s` is a symlink, refusing to write through it" % dst)
+
     with open(src, 'rb') as fsrc:
         with open(dst, 'wb') as fdst:
             try:
@@ -175,6 +178,8 @@ def copy2(src, dst, overwrite=False, symlinks=False, make_safe_path=get_safe_pat
         dst = os.path.join(dst, os.path.basename(src))
     if not overwrite:
         dst = make_safe_path(dst)
+    elif os.path.islink(dst):
+        os.unlink(dst)
     if symlinks and os.path.islink(src):
         linkto = os.readlink(src)
         if overwrite and os.path.lexists(dst):
