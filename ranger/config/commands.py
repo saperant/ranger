@@ -1154,6 +1154,7 @@ class rename(Command):
     def execute(self):
         from ranger.container.file import File
         from os import access
+        from os.path import join, expanduser, abspath
 
         new_name = self.rest(1)
 
@@ -1168,11 +1169,14 @@ class rename(Command):
             new_name = vfs.join(self.fm.thisdir.path, new_name)
             if vfs.exists(new_name):
                 return self.fm.notify("Can't rename: file already exists!", bad=True)
-        elif access(new_name, os.F_OK):
-            return self.fm.notify("Can't rename: file already exists!", bad=True)
+        else:
+            dest = abspath(join(self.fm.thisdir.path, expanduser(new_name)))
+            if access(dest, os.F_OK):
+                return self.fm.notify("Can't rename: file already exists!", bad=True)
+            new_name = dest
 
         if self.fm.rename(self.fm.thisfile, new_name):
-            file_new = File(new_name)
+            file_new = File(new_name, path_is_abs=True)
             self.fm.bookmarks.update_path(self.fm.thisfile.path, file_new)
             self.fm.tags.update_path(self.fm.thisfile.path, file_new.path)
             self.fm.thisdir.pointed_obj = file_new
