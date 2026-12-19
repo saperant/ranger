@@ -6,9 +6,9 @@
 Ranger 1.9.4
 ============
 
-[![Python lints and tests](https://github.com/ranger/ranger/actions/workflows/python.yml/badge.svg)](https://github.com/ranger/ranger/actions/workflows/python.yml)
-<a href="https://repology.org/metapackage/ranger/versions"><img src="https://repology.org/badge/latest-versions/ranger.svg" alt="latest packaged version(s)"></a>
-[![Donate via Liberapay](https://img.shields.io/liberapay/patrons/ranger)](https://liberapay.com/ranger)
+> **This is a fork of [ranger](https://github.com/ranger/ranger)** with custom modifications including remote file system support (`ssh://` and `rclone://` backends). The original project can be found at **https://github.com/ranger/ranger**.
+
+[![Python lints and tests](https://github.com/saperant/ranger/actions/workflows/python.yml/badge.svg)](https://github.com/saperant/ranger/actions/workflows/python.yml)
 </div>
 
 Ranger is a console file manager with VI key bindings.  It provides a
@@ -45,10 +45,9 @@ About
 -----
 * Authors:     see `AUTHORS` file
 * License:     GNU General Public License Version 3
+* Original project: https://github.com/ranger/ranger
+* This fork:   https://github.com/saperant/ranger
 * Website:     https://ranger.fm/
-* Download:    https://ranger.fm/ranger-stable.tar.gz
-* Bug reports: https://github.com/ranger/ranger/issues
-* git clone    https://github.com/ranger/ranger.git
 
 
 Design Goals
@@ -118,30 +117,39 @@ For enhanced file previews (with `scope.sh`):
 
 Installing
 ----------
-Use the package manager of your operating system to install ranger.
-You can also install ranger through PyPI: `pip install ranger-fm`.
-However, it is recommended to use [`pipx`](https://pypa.github.io/pipx/) instead
-(to benefit from isolated environments). Use
-`pipx run --spec ranger-fm ranger` to install and run ranger in one step.
 
-<details>
-  <summary>
-    Check current version:
-    <sub>
-      <a href="https://repology.org/metapackage/ranger/versions">
-        <img src="https://repology.org/badge/tiny-repos/ranger.svg" alt="Packaging status">
-      </a>
-    </sub>
-  </summary>
-  <a href="https://repology.org/metapackage/ranger/versions">
-    <img src="https://repology.org/badge/vertical-allrepos/ranger.svg" alt="Packaging status">
-  </a>
-</details>
+### From this fork (recommended)
 
-### Installing from a clone
-Note that you don't *have* to install ranger; you can simply run `ranger.py`.
+Install directly from this GitHub repository using `pip`:
 
-To install ranger manually:
+```
+pip install git+https://github.com/saperant/ranger.git
+```
+
+Or using [`pipx`](https://pypa.github.io/pipx/) (recommended for isolated environments):
+
+```
+pipx install git+https://github.com/saperant/ranger.git
+```
+
+### From a local clone
+
+Note that you don't *have* to install ranger; you can simply run `ranger.py`:
+
+```
+git clone https://github.com/saperant/ranger.git
+cd ranger
+./ranger.py
+```
+
+To install from a local clone:
+
+```
+pip install .
+```
+
+Or using the Makefile:
+
 ```
 sudo make install
 ```
@@ -153,6 +161,14 @@ sudo python setup.py install --optimize=1 --record=install_log.txt
 
 This also saves a list of all installed files to `install_log.txt`, which you can
 use to uninstall ranger.
+
+### From PyPI (original ranger)
+
+The original ranger is available on PyPI as `ranger-fm`. Note that this does **not** include this fork's modifications:
+
+```
+pip install ranger-fm
+```
 
 
 Getting Started
