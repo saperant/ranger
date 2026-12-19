@@ -587,12 +587,20 @@ C<:remote_add>.  When remotes are configured, moving left from "/" shows the
 list of locations: "/" next to every remote.
 
 You can browse, copy and move between locations with yy/dd/pp, rename,
-create and delete files.  Opening a remote file downloads it into the cache
-directory, opens the local copy and uploads it again if a program running in
-the foreground changed it.  Not yet supported on remote locations: file
-previews, shell commands running on the remote side, bulkrename and flat
-mode.  Shell commands started while a remote location is open run in an
-empty local directory.
+create and delete files.
+
+On I<ssh://> locations ranger runs programs where the files are: opening a
+file runs the terminal program rifle picks (vim, less, ...) on the remote
+machine, see I<remote_open_mode>, and C<:shell> commands run in the remote
+directory, with macros like C<%d> turned into remote paths.  File previews
+pipe your preview script to the remote shell, so they use the remote's
+tools and nothing is downloaded.
+
+Where commands can't run (I<rclone://>) or for GUI programs, opening a file
+downloads it into the cache directory, opens the local copy and uploads it
+again if a program running in the foreground changed it, and previews show
+the beginning of text files.  Not yet supported on remote locations:
+bulkrename, flat mode and image previews.
 
 =head2 SYNCHRONIZING FOLDERS
 
@@ -1329,6 +1337,15 @@ the content.
 
 When line_numbers is set to relative, show 0 on the current line if
 true or show the absolute number of the current line when false.
+
+=item remote_open_mode [string]
+
+How to open files on remote locations.  C<remote> (the default) runs the
+terminal program that rifle picks, like vim or less, on the remote machine
+through C<ssh -t>, with the remote's own tools and configuration.  C<download>
+opens a local copy instead and uploads it again when the program changed it.
+GUI programs (rifle flag C<f>) and locations that can't run commands, like
+I<rclone://>, always use a local copy.
 
 =item remote_python [string]
 

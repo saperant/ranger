@@ -142,3 +142,52 @@ def copy(src, dest, progress=None):
     if progress:
         progress(st.st_size)
     yield
+
+
+# ---------------------------------------------------------------------------
+# Previews
+# ---------------------------------------------------------------------------
+
+PREVIEW_BYTES = 32 * 1024
+
+
+def _as_text(data):
+    if b'\x00' in data[:8192]:
+        return None
+    return data.decode('utf-8', 'replace')
+
+
+def script_interpreter(script):
+    """The shell named in a script's #! line (scope.sh needs bash), or sh."""
+    first = script.split(b'\n', 1)[0].decode('utf-8', 'replace')
+    if not first.startswith('#!'):
+        return 'sh'
+    words = first[2:].split()
+    if not words:
+        return 'sh'
+    if os.path.basename(words[0]) == 'env' and len(words) > 1:
+        return words[1]
+    return os.path.basename(words[0])
+
+
+def remote_preview(backend, path, width, height, script=None):
+    """Text preview of a remote file, or None.
+
+    With a preview script and a backend that runs commands, the script runs
+    on the remote side (fed through ``sh -s``), following scope.sh's exit
+    code conventions for text output.  Otherwise, or when the script asks
+    for it (exit code 2), the file's first bytes are shown if they are text.
+    """
+    if script is not None:
+        try:
+            code, out, _ = backend.run_command(
+                [script_interpreter(script), '-s', '--', path, str(width), str(height),
+                 '/tmp/.ranger-remote-preview', 'False'],
+                stdin=script, timeout=15)
+        except OSError:
+            code = None  # cannot run commands there: read the file instead
+        if code in (0, 3, 4, 5):
+            return out.decode('utf-8', 'replace')
+        if code not in (2, None):
+            return None
+    return _as_text(backend.read(path, 0, PREVIEW_BYTES))
