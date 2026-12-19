@@ -142,20 +142,9 @@ class Bookmarks(FileManagerAware):
 
         for key in set(self.dct) | set(real_dict):
             # set some variables
-            if key in self.dct:
-                current = self.dct[key]
-            else:
-                current = None
-
-            if key in self.original_dict:
-                original = self.original_dict[key]
-            else:
-                original = None
-
-            if key in real_dict:
-                real = real_dict[key]
-            else:
-                real = None
+            current = self.dct.get(key)
+            original = self.original_dict.get(key)
+            real = real_dict.get(key)
 
             # determine if there have been changes
             if current == original and current != real:
