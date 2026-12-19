@@ -956,10 +956,10 @@ class console(Command):
                 pass
         elif self.arg(1)[0:2] == '-s':
             command = self.rest(3)
-            sentinel = self.arg(2)
-            pos = command.find(sentinel)
+            sentinel_str = self.arg(2)
+            pos = command.find(sentinel_str)
             if pos != -1:
-                command = command.replace(sentinel, '', 1)
+                command = command.replace(sentinel_str, '', 1)
                 position = pos
         self.fm.open_console(command, position=position)
 
