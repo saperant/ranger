@@ -442,7 +442,7 @@ class FM(Actions,  # pylint: disable=too-many-instance-attributes
         """
         groups = {}
         for path in paths:
-            abspath = vfs.abspath(vfs.expanduser(path))
+            abspath = vfs.abspath(path)
             dirname, basename = vfs.dirname(abspath), vfs.basename(abspath)
             groups.setdefault(dirname, set()).add(basename)
         return groups
