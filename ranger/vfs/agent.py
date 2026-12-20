@@ -212,6 +212,17 @@ class AgentBackend(Backend):
     def _copy(self, src, dest):
         self.call('copy', src=src, dest=dest)
 
+    def set_mtime(self, path, mtime):
+        self.call('utime', path=path, mtime=mtime)
+        self.invalidate(path)
+        return True
+
+    def walk(self, path):
+        """The whole tree in one round trip instead of one per directory."""
+        result = self.call('walk', path=path)
+        return (dict((rel, StatResult.from_list(st)) for rel, st in result['entries']),
+                [tuple(err) for err in result['errors']])
+
 
 def parse_authority(authority):
     """'user@host:22' -> ('user', 'host', '22')"""

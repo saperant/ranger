@@ -78,6 +78,7 @@ class UI(  # pylint: disable=too-many-instance-attributes,too-many-public-method
         self.titlebar = None
         self._viewmode = None
         self.taskview = None
+        self.syncview = None
         self.status = None
         self.console = None
         self.pager = None
@@ -308,6 +309,13 @@ class UI(  # pylint: disable=too-many-instance-attributes,too-many-public-method
         self.add_child(self.console)
         self.console.visible = False
 
+        # Create the sync view.  After the console, so that a question asked
+        # while it is open gets the keys.
+        from ranger.gui.widgets.syncview import SyncView
+        self.syncview = SyncView(self.win)
+        self.syncview.visible = False
+        self.add_child(self.syncview)
+
         # Create the pager
         self.pager = Pager(self.win)
         self.pager.visible = False
@@ -356,6 +364,7 @@ class UI(  # pylint: disable=too-many-instance-attributes,too-many-public-method
 
         self.browser.resize(self.settings.status_bar_on_top and 2 or 1, 0, y - 2, x)
         self.taskview.resize(1, 0, y - 2, x)
+        self.syncview.resize(1, 0, y - 2, x)
         self.pager.resize(1, 0, y - 2, x)
         self.titlebar.resize(0, 0, 1, x)
         self.status.resize(self.settings.status_bar_on_top and 1 or y - 1, 0, 1, x)
@@ -453,6 +462,8 @@ class UI(  # pylint: disable=too-many-instance-attributes,too-many-public-method
         self.close_pager()
 
     def open_taskview(self):
+        if self.syncview is not None and self.syncview.visible:
+            self.close_syncview()
         self.browser.columns[-1].clear_image(force=True)
         self.pager.close()
         self.pager.visible = False
@@ -472,6 +483,27 @@ class UI(  # pylint: disable=too-many-instance-attributes,too-many-public-method
         self.taskview.visible = False
         self.browser.visible = True
         self.taskview.focused = False
+
+    def open_syncview(self, plan=None):
+        """Show the sync view, with a new plan if one is given."""
+        if plan is not None:
+            self.syncview.set_plan(plan)
+        if self.taskview.visible:
+            self.close_taskview()
+        self.browser.columns[-1].clear_image(force=True)
+        self.pager.close()
+        self.pager.visible = False
+        self.pager.focused = False
+        self.browser.visible = False
+        self.syncview.visible = True
+        self.syncview.focused = True
+        self.syncview.need_redraw = True
+
+    def close_syncview(self):
+        self.syncview.visible = False
+        self.syncview.focused = False
+        self.browser.visible = True
+        self.need_redraw = True
 
     def throbber(self, string='.', remove=False):
         if remove:

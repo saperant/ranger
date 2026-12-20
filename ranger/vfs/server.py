@@ -169,6 +169,40 @@ def op_copy(src, dest):
     return True
 
 
+def op_utime(path, mtime):
+    os.utime(path, (mtime, mtime))
+    return True
+
+
+def op_walk(path):
+    """Every item below a directory, as [[relative path, lstat], ...]"""
+    entries = []
+    errors = []
+    os.lstat(path)  # a missing root is an error, not an empty tree
+    pending = ['']
+    while pending:
+        rel = pending.pop()
+        full = os.path.join(path, rel) if rel else path
+        try:
+            names = os.listdir(full)
+        except OSError as ex:
+            if not rel:
+                raise
+            errors.append([rel, ex.strerror or str(ex)])
+            continue
+        for name in names:
+            child = os.path.join(rel, name) if rel else name
+            try:
+                lst = os.lstat(os.path.join(full, name))
+            except OSError as ex:
+                errors.append([child, ex.strerror or str(ex)])
+                continue
+            entries.append([child, _stat_to_list(lst)])
+            if statmod.S_ISDIR(lst.st_mode):
+                pending.append(child)
+    return {'entries': entries, 'errors': errors}
+
+
 def op_chmod(path, mode):
     os.chmod(path, mode)
     return True

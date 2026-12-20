@@ -602,6 +602,63 @@ again if a program running in the foreground changed it, and previews show
 the beginning of text files.  Not yet supported on remote locations:
 bulkrename, flat mode and image previews.
 
+=head2 SYNCHRONIZING FOLDERS
+
+ranger can keep two folders in step, one way or both ways.  Either folder can
+be local or a remote location (see L</REMOTE LOCATIONS>), so this also works
+between a laptop and a server or a cloud drive.
+
+C<:sync> compares the current folder with the folder of the next tab (open
+the other folder in a second tab first, or name it: C<:sync /media/backup>)
+and shows the plan in the I<sync view>: one line per file or folder that
+differs, with what will happen to it.  Nothing is changed before you press
+<Enter> there.
+
+=over
+
+=item two-way
+
+Changes on either side are carried to the other, deletions included.  ranger
+records what both folders looked like after each run (in
+F<~/.local/share/ranger/sync/>), so it can tell "deleted on the left" from
+"new on the right".  A file changed on both sides is a I<conflict>, marked
+with "!".  On the first run nothing is deleted and files that differ are
+conflicts.
+
+=item mirror
+
+The right folder becomes a copy of the left one.  Files only on the right are
+deleted.
+
+=item update
+
+Like mirror, but nothing is deleted, and files that are newer on the right
+are left alone.
+
+=back
+
+Keys in the sync view: I<l> or I<E<gt>> copies the item to the right, I<h> or
+I<E<lt>> to the left, I<dl> and I<dh> delete it on the right or left side,
+I<s> skips it and I<u> restores the planned action.  On a folder the change
+applies to everything inside it.  I<n> and I<N> jump to the next and previous
+conflict, I<a> also shows the items that are already equal, I<r> compares
+again and I<q> closes the view (a running sync goes on in the task view,
+I<w>, where removing it stops it).  C<:sync_view> shows the last plan again.
+
+The sync is careful: every item is checked again right before it is changed
+and left alone if it changed since the comparison; files are written under a
+temporary name and renamed into place with the original modification time;
+deleted and overwritten items go to F<.ranger-sync/trash/E<lt>timeE<gt>/>
+inside that folder; ranger asks before a run deletes more than
+I<sync_max_delete_percent> of a side's files, and refuses to run when a folder
+it synchronized before is gone (an unmounted disk).  Files are compared by
+size and modification time.  Symbolic links are not synchronized.
+
+Named jobs are added in F<rc.conf> and run with C<:sync E<lt>nameE<gt>>:
+
+ sync_add photos ~/Pictures ssh://nas/srv/photos
+ sync_add backup mirror ~/Documents rclone://drive/Documents
+
 =head1 KEY BINDINGS
 
 Key bindings are defined in the file F<%rangerdir/config/rc.conf>.  Check this
@@ -1387,6 +1444,37 @@ combination, e.g. "oN" to sort from Z to A.
 
 Put the status bar at the top of the window?
 
+=item sync_conflict [string]
+
+What a two-way sync does with a file changed on both sides: C<ask> (skip it
+and let you decide in the sync view), C<newer>, C<left> or C<right> (take that
+side's version).  Default: C<ask>.
+
+=item sync_deletion [string]
+
+C<trash> moves deleted and overwritten files into F<.ranger-sync/trash/> in
+the folder they were in; C<delete> deletes them.  Default: C<trash>.
+
+=item sync_exclude [string]
+
+Names or paths that are not synchronized, separated by spaces or commas, with
+shell wildcards: C<.git *.tmp build/cache>.
+
+=item sync_max_delete_percent [integer]
+
+Ask before a sync deletes more than this percentage of a side's files.  0
+never asks.  Default: 50.
+
+=item sync_mode [string]
+
+The mode of C<:sync> when none is given: C<two-way>, C<mirror> or C<update>.
+See L</SYNCHRONIZING FOLDERS>.
+
+=item sync_time_tolerance [float]
+
+Modification times that differ by at most this many seconds count as equal,
+for file systems that store whole or even seconds (FAT).  Default: 2.
+
 =item tilde_in_titlebar [bool]
 
 Abbreviate $HOME with ~ in the titlebar (first line) of ranger?
@@ -1839,6 +1927,8 @@ pass the list of copied files to another ranger instance.
 
 =item pmap I<key> I<command>
 
+=item smap I<key> I<command>
+
 =item tmap I<key> I<command>
 
 Assign the key combination to the given command.  Whenever you type the
@@ -2055,6 +2145,28 @@ This can be used to re-evaluate the rc.conf file after changing it:
 
 Scroll the file preview by I<value> lines.
 
+=item sync [I<mode>] [I<left> [I<right>]]
+
+=item sync I<job>
+
+Compare two folders and show what synchronizing them would do in the sync
+view.  I<mode> is C<two-way>, C<mirror> or C<update> (default: the
+I<sync_mode> setting).  Without folders, the current folder is synchronized
+with the next tab's folder; with one folder, the current folder with that
+one.  I<job> is a job added with C<sync_add>.  See L</SYNCHRONIZING FOLDERS>.
+
+=item sync_add I<name> [I<mode>] I<left> I<right>
+
+Add a sync job, run with C<:sync I<name>>.  Put these into your F<rc.conf>.
+
+=item sync_remove I<name>
+
+Forget a sync job.
+
+=item sync_view
+
+Show the sync view again, with the last plan or run.
+
 =item terminal
 
 Spawns the I<x-terminal-emulator> starting in the current directory.
@@ -2090,10 +2202,13 @@ This command is based on the I<scout> command and supports all of its options.
 
 =item punmap [I<keys> ...]
 
+=item unsmap [I<keys> ...]
+
 =item tunmap [I<keys> ...]
 
 Removes the given key mappings in the "browser" context.  To unmap key bindings
-in the console, pager, or taskview use "cunmap", "punmap" or "tunmap".
+in the console, pager, sync view or taskview use "cunmap", "punmap", "unsmap" or
+"tunmap".
 
 =item unmark I<pattern>
 
