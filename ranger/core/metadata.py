@@ -114,16 +114,19 @@ class MetadataManager(object):
 
     def _get_metafile_content(self, metafile):
         import json
+        import logging
 
         if metafile in self.metafile_cache:
             return self.metafile_cache[metafile]
 
         if exists(metafile):
-            with open(metafile, "r", encoding="utf-8") as fobj:
-                try:
+            try:
+                with open(metafile, "r", encoding="utf-8") as fobj:
                     entries = json.load(fobj)
-                except ValueError:
-                    raise ValueError("Failed decoding JSON file %s" % metafile)
+            except (ValueError, OSError) as ex:
+                logging.getLogger(__name__).warning(
+                    "Failed loading metadata file %s: %s", metafile, ex)
+                entries = {}
             self.metafile_cache[metafile] = entries
             return entries
 

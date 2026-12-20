@@ -1,3 +1,5 @@
+# pylint: disable=redundant-u-string-prefix
+# u-prefixes are required for Python 2.7 / pypy2.7 compatibility (pathlib2)
 from __future__ import (absolute_import, division, print_function)
 
 import json
@@ -58,7 +60,7 @@ def test_remote_registry():
         assert root.location_roots() == ['/', 'ssh://me@example.com/']
     finally:
         vfs.remove_remote('work')
-    assert vfs.remotes() == []
+    assert not vfs.remotes()
 
 
 def test_ssh_config_hosts(tmp_path):
@@ -173,12 +175,12 @@ def test_copy_between_locations(remote, tmp_path):
     for _ in transfer.copy(str(local / 'tree'), remote + '/tree'):
         pass
     remote_fs = tmp_path / 'remote' / 'tree'
-    assert (remote_fs / 'deep' / 'x.txt').read_text() == u'x' * 3000000
-    assert (remote_fs / 'empty').read_text() == u''
+    assert (remote_fs / 'deep' / 'x.txt').read_text() == 'x' * 3000000
+    assert (remote_fs / 'empty').read_text() == ''
 
     for _ in transfer.copy(remote + '/tree', str(tmp_path / 'back')):
         pass
-    assert (tmp_path / 'back' / 'deep' / 'x.txt').read_text() == u'x' * 3000000
+    assert (tmp_path / 'back' / 'deep' / 'x.txt').read_text() == 'x' * 3000000
 
     transfer.rename(remote + '/tree', remote + '/moved')
     assert (tmp_path / 'remote' / 'moved' / 'empty').exists()
@@ -197,7 +199,7 @@ def test_working_copy(remote, tmp_path, monkeypatch):
         fobj.write('new and longer')
     assert copy.changed()
     copy.upload()
-    assert (tmp_path / 'remote' / 'notes.txt').read_text() == u'new and longer'
+    assert (tmp_path / 'remote' / 'notes.txt').read_text() == 'new and longer'
 
 
 # -- rclone ---------------------------------------------------------------------
@@ -252,14 +254,14 @@ def test_remote_preview(backend, tmp_path):
     (tmp_path / 'b.bin').write_bytes(b'\x00\x01\x02')
     path = str(tmp_path / 'a.txt')
     # without a script: the file's first bytes
-    assert transfer.remote_preview(backend, path, 80, 24) == u'line one\n'
+    assert transfer.remote_preview(backend, path, 80, 24) == 'line one\n'
     assert transfer.remote_preview(backend, str(tmp_path / 'b.bin'), 80, 24) is None
     # with a script: it runs on the remote side, with scope.sh's exit codes
     script = b'echo "preview of $1 at ${2}x$3"; exit 5\n'
     assert transfer.remote_preview(backend, path, 80, 24, script) == \
-        u'preview of %s at 80x24\n' % path
+        'preview of %s at 80x24\n' % path
     assert transfer.remote_preview(backend, path, 80, 24, b'exit 1') is None
-    assert transfer.remote_preview(backend, path, 80, 24, b'exit 2') == u'line one\n'
+    assert transfer.remote_preview(backend, path, 80, 24, b'exit 2') == 'line one\n'
 
 
 def test_script_interpreter():

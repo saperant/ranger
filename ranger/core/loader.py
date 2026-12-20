@@ -242,6 +242,7 @@ class CommandLoader(  # pylint: disable=too-many-instance-attributes
         popenArgs=None,
     ):
         SignalDispatcher.__init__(self)
+        # pylint: disable=access-member-before-definition
         Loadable.__init__(self, self.generate(), descr)
         self.args = args
         self.silent = silent

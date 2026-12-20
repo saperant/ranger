@@ -8,15 +8,15 @@ SUFFIX = '_'
 
 
 def get_safe_path(dst):
-    if not os.path.exists(dst):
+    if not os.path.lexists(dst):
         return dst
     if not dst.endswith(SUFFIX):
         dst += SUFFIX
-        if not os.path.exists(dst):
+        if not os.path.lexists(dst):
             return dst
     n = 0
     test_dst = dst + str(n)
-    while os.path.exists(test_dst):
+    while os.path.lexists(test_dst):
         n += 1
         test_dst = dst + str(n)
 

@@ -956,10 +956,10 @@ class console(Command):
                 pass
         elif self.arg(1)[0:2] == '-s':
             command = self.rest(3)
-            sentinel = self.arg(2)
-            pos = command.find(sentinel)
+            sentinel_str = self.arg(2)
+            pos = command.find(sentinel_str)
             if pos != -1:
-                command = command.replace(sentinel, '', 1)
+                command = command.replace(sentinel_str, '', 1)
                 position = pos
         self.fm.open_console(command, position=position)
 
@@ -1154,6 +1154,7 @@ class rename(Command):
     def execute(self):
         from ranger.container.file import File
         from os import access
+        from os.path import join, expanduser, abspath
 
         new_name = self.rest(1)
 
@@ -1168,11 +1169,14 @@ class rename(Command):
             new_name = vfs.join(self.fm.thisdir.path, new_name)
             if vfs.exists(new_name):
                 return self.fm.notify("Can't rename: file already exists!", bad=True)
-        elif access(new_name, os.F_OK):
-            return self.fm.notify("Can't rename: file already exists!", bad=True)
+        else:
+            dest = abspath(join(self.fm.thisdir.path, expanduser(new_name)))
+            if access(dest, os.F_OK):
+                return self.fm.notify("Can't rename: file already exists!", bad=True)
+            new_name = dest
 
         if self.fm.rename(self.fm.thisfile, new_name):
-            file_new = File(new_name)
+            file_new = File(new_name, path_is_abs=True)
             self.fm.bookmarks.update_path(self.fm.thisfile.path, file_new)
             self.fm.tags.update_path(self.fm.thisfile.path, file_new.path)
             self.fm.thisdir.pointed_obj = file_new
@@ -1342,7 +1346,12 @@ class bulkrename(Command):
             # script was modified by the user
             self.fm.execute_file([File(cmdfile.name)], app='editor')
             cmdfile.seek(0)
-            script_was_edited = (script_content != cmdfile.read())
+            if PY3:
+                script_was_edited = (
+                    script_content != cmdfile.read().decode(
+                        encoding="utf-8", errors="surrogateescape"))
+            else:
+                script_was_edited = (script_content != cmdfile.read())
 
             # Do the renaming
             self.fm.run(['/bin/sh', cmdfile.name], flags=self.flags)
@@ -1363,7 +1372,7 @@ class bulkrename(Command):
             if tags_changed:
                 self.fm.tags.dump()
         else:
-            fm.notify("files have not been retagged")
+            self.fm.notify("files have not been retagged")
 
 
 class remote_add(Command):

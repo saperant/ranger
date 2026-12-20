@@ -15,11 +15,16 @@ __all__ = ["copyfileobj", "copyfileobj_range", "copyfile", "copystat", "copy2", 
 BLOCK_SIZE = 16 * 1024
 
 
+def _safe_mode(mode):
+    """Strip setuid/setgid/sticky bits to prevent privilege escalation."""
+    return mode & ~(stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX)
+
+
 if sys.version_info < (3, 3):
     def copystat(src, dst):
         """Copy all stat info (mode bits, atime, mtime, flags) from src to dst"""
         st = os.stat(src)  # pylint: disable=invalid-name
-        mode = stat.S_IMODE(st.st_mode)
+        mode = _safe_mode(stat.S_IMODE(st.st_mode))
         if hasattr(os, 'utime'):
             try:
                 os.utime(dst, (st.st_atime, st.st_mtime))
@@ -66,7 +71,7 @@ else:
                 return _nop
 
         st = lookup("stat")(src, follow_symlinks=follow)  # pylint: disable=invalid-name
-        mode = stat.S_IMODE(st.st_mode)
+        mode = _safe_mode(stat.S_IMODE(st.st_mode))
         try:
             lookup("utime")(dst, ns=(st.st_atime_ns, st.st_mtime_ns),
                             follow_symlinks=follow)
@@ -149,6 +154,9 @@ def copyfile(src, dst):
             if stat.S_ISFIFO(st.st_mode):
                 raise SpecialFileError("`%s` is a named pipe" % fn)
 
+    if os.path.islink(dst):
+        raise Error("`%s` is a symlink, refusing to write through it" % dst)
+
     with open(src, 'rb') as fsrc:
         with open(dst, 'wb') as fdst:
             try:
@@ -175,6 +183,8 @@ def copy2(src, dst, overwrite=False, symlinks=False, make_safe_path=get_safe_pat
         dst = os.path.join(dst, os.path.basename(src))
     if not overwrite:
         dst = make_safe_path(dst)
+    elif os.path.islink(dst):
+        os.unlink(dst)
     if symlinks and os.path.islink(src):
         linkto = os.readlink(src)
         if overwrite and os.path.lexists(dst):
@@ -187,12 +197,13 @@ def copy2(src, dst, overwrite=False, symlinks=False, make_safe_path=get_safe_pat
 
 
 def copytree(
-    # pylint: disable=too-many-locals,too-many-branches
+    # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     # pylint: disable=too-many-positional-arguments
     src,
     dst,
     symlinks=False,
     ignore=None,
+    ignored_paths=None,
     overwrite=False,
     make_safe_path=get_safe_path,
 ):
@@ -227,6 +238,15 @@ def copytree(
     else:
         ignored_names = set()
 
+    absolute_src = os.path.abspath(os.path.expanduser(src))
+    if ignored_paths is None:
+        ignored_paths = set()
+        absolute_dst = os.path.abspath(os.path.expanduser(dst))
+        if _destinsrc(absolute_src, os.path.dirname(absolute_dst)):
+            ignored_paths.add(absolute_dst)
+    if absolute_src in ignored_paths:
+        return
+
     try:
         os.makedirs(dst)
     except OSError:
@@ -254,6 +274,7 @@ def copytree(
                     dstname,
                     symlinks=symlinks,
                     ignore=ignore,
+                    ignored_paths=ignored_paths,
                     overwrite=overwrite,
                     make_safe_path=make_safe_path,
                 ):
