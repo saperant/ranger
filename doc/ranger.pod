@@ -62,7 +62,9 @@ The section I<LINKS> of this man page contains further resources.
 =item I<path ...>
 
 Each path will be opened in a tab and if the path is a file it will be selected.
-Omitting this is equivalent to providing the current directory.
+Omitting this is equivalent to providing the current directory.  A path can
+also be a remote location, like C<ssh://me@host/srv> or C<rclone://drive/>,
+see L</REMOTE LOCATIONS>.
 
 =back
 
@@ -1581,6 +1583,7 @@ ranger.  For your convenience, this is a list of the "public" commands including
  copycmap key newkey [newkey2...]
  copymap key newkey [newkey2...]
  copypmap key newkey [newkey2...]
+ copysmap key newkey [newkey2...]
  copytmap key newkey [newkey2...]
  cunmap keys...
  default_linemode [path=regexp | tag=tags] linemodename
@@ -1611,6 +1614,8 @@ ranger.  For your convenience, this is a list of the "public" commands including
  quitall
  quitall!
  relink newpath
+ remote_add name url
+ remote_remove name
  rename_append [-FLAGS...]
  rename newname
  save_copy_buffer
@@ -1623,7 +1628,13 @@ ranger.  For your convenience, this is a list of the "public" commands including
  setintag tags option value
  setlocal [path=<path>] option value
  shell [-FLAGS...] command
+ smap key command
  source filename
+ sync [mode] [left [right]]
+ sync job
+ sync_add name [mode] left right
+ sync_remove name
+ sync_view
  terminal
  tmap key command
  touch filename
@@ -1633,6 +1644,7 @@ ranger.  For your convenience, this is a list of the "public" commands including
  unmap keys...
  unmark pattern
  unmark_tag [tags]
+ unsmap keys...
 
 There are additional commands which are directly translated to python
 functions, one for every method in the ranger.core.actions.Actions class.
@@ -1697,6 +1709,8 @@ which is guaranteed to be unique, you should use C<-p>.
 
 =item copypmap I<key> I<newkey> [I<newkey2> ...]
 
+=item copysmap I<key> I<newkey> [I<newkey2> ...]
+
 =item copytmap I<key> I<newkey> [I<newkey2> ...]
 
 Copies the keybinding I<key> to I<newkey> in the "browser" context.  This is a
@@ -1704,8 +1718,8 @@ deep copy, so if you change the new binding (or parts of it) later, the old one
 is not modified. For example, I<copymap j down> will make the key sequence
 "down" move the cursor down one item.
 
-To copy key bindings of the console, pager or taskview use "copycmap",
-"copypmap" or "copytmap" respectively.
+To copy key bindings of the console, pager, sync view or taskview use
+"copycmap", "copypmap", "copysmap" or "copytmap" respectively.
 
 =item default_linemode [I<path=regexp> | I<tag=tags>] I<linemodename>
 
@@ -2318,6 +2332,18 @@ the path to the file.  In ranger, tags can be set by pressing t and removed
 with T.  To assign a named tag, type "<tagname>.
 
 =back
+
+Folder synchronization keeps what both folders looked like after the last run
+in F<$XDG_DATA_HOME/ranger/sync/> (F<~/.local/share/ranger/sync/> by default),
+one file per pair of folders.  Deleting that file makes the next run of that
+pair a first run again (see L</SYNCHRONIZING FOLDERS>).  Deleted and
+overwritten files of a sync go to F<.ranger-sync/trash/> inside the
+synchronized folder itself.
+
+Remote locations use F<remote/> in the cache directory (F<~/.cache/ranger/> or
+the one given with B<--cachedir>) for downloaded copies of remote files, and
+an empty F<remote/cwd/> there as ranger's working directory while you are on
+a remote location.
 
 
 

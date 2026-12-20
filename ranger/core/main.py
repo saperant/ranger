@@ -291,7 +291,13 @@ def parse_arguments():
     from optparse import OptionParser  # pylint: disable=deprecated-module
     from ranger import CONFDIR, CACHEDIR, DATADIR, USAGE
 
-    parser = OptionParser(usage=USAGE, version=('\n'.join(VERSION_MSG)))
+    parser = OptionParser(
+        usage=USAGE, version=('\n'.join(VERSION_MSG)),
+        epilog=("A path can also be a remote location: "
+                "ssh://[user@]host[:port]/path or rclone://remote/path. "
+                "Inside ranger, :remote_add adds remotes and :sync synchronizes "
+                "folders. See \"REMOTE LOCATIONS\" and \"SYNCHRONIZING "
+                "FOLDERS\" in the man page (man ranger, or ? in ranger)."))
 
     parser.add_option('-d', '--debug', action='store_true',
                       help="activate debug mode")
