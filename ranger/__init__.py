@@ -51,7 +51,7 @@ MAX_RESTORABLE_TABS = 3
 MACRO_DELIMITER = '%'
 MACRO_DELIMITER_ESC = '%%'
 DEFAULT_PAGER = 'less'
-USAGE = '%prog [options] [path]'
+USAGE = '%prog [options] [path ...]'
 VERSION = version_helper()
 PY3 = version_info[0] >= 3
 

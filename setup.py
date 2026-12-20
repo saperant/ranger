@@ -130,6 +130,7 @@ def main():
             'ranger.ext',
             'ranger.ext.vcs',
             'ranger.vfs',
+            'ranger.sync',
             'ranger.gui',
             'ranger.gui.widgets',
         ),

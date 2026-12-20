@@ -1657,7 +1657,7 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     def dump_keybindings(self, *contexts):
         if not contexts:
-            contexts = 'browser', 'console', 'pager', 'taskview'
+            contexts = 'browser', 'console', 'pager', 'taskview', 'syncview'
 
         # Disable lint because TemporaryFiles are removed on close
         # pylint: disable=consider-using-with

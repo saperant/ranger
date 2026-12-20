@@ -1,5 +1,21 @@
 This log documents changes between stable versions.
 
+# Unreleased (saperant/ranger fork)
+* Added remote locations: `ssh://` (through a small agent sent over ssh) and
+  `rclone://`, the `locations://` list next to `/`, the commands
+  `remote_add` and `remote_remove` and the settings `remote_open_mode`,
+  `remote_python`, `remote_rclone_remotes`, `remote_ssh_command` and
+  `remote_ssh_hosts`
+* Added running terminal programs, `:shell` commands and previews on the
+  remote machine for `ssh://` locations
+* Added one-way and two-way folder synchronization: the commands `sync`,
+  `sync_add`, `sync_remove` and `sync_view`, the sync view with its key
+  bindings (`smap`, `copysmap`, `unsmap`) and the settings `sync_conflict`,
+  `sync_deletion`, `sync_exclude`, `sync_max_delete_percent`, `sync_mode`
+  and `sync_time_tolerance`
+* Added upstream bug and security fixes (setuid bits on copy, symlink
+  write-through on paste, copytree recursion, and more)
+
 # 2019-12-31: version 1.9.3
 * Added Comic cbz/cbr previews
 * Added DjVu previews

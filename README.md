@@ -70,6 +70,28 @@ Features
 * Change the directory of your shell after exiting ranger
 * Tabs, bookmarks, mouse support...
 
+### Additions in this fork
+
+* **Remote locations.** Browse other machines and cloud storage like local
+  folders: `ranger ssh://me@server/srv` or `:cd rclone://drive/Documents`.
+  On `ssh://` a small agent is sent along with the ssh command (nothing to
+  install on the server, it only needs Python 2.6+ or 3), and programs,
+  `:shell` commands and file previews run on the remote machine. `rclone://`
+  reaches everything rclone supports (SFTP, SMB, WebDAV, S3, Google Drive...).
+  Add remotes with `:remote_add <name> <url>`: they are listed next to `/`
+  when you move left from the root directory. Copy and move between locations
+  with `yy`/`dd`/`pp`.
+* **Folder synchronization.** `:sync` compares the current folder with the
+  next tab's folder (local or remote) and shows the plan in a sync view, where
+  you can change what happens to each item before pressing Enter. Modes:
+  `two-way`, `mirror` and `update`. Conflicts are marked, deleted and
+  overwritten files go to a trash folder, and named jobs can be kept in
+  `rc.conf` with `sync_add`.
+
+See "REMOTE LOCATIONS" and "SYNCHRONIZING FOLDERS" in the man page (`man ranger`,
+or press `?` then `m` in ranger) for the details, and the `remote_*` and
+`sync_*` settings in `ranger/config/rc.conf`.
+
 
 Dependencies
 ------------
@@ -84,6 +106,8 @@ For general usage:
 * `file` for determining file types
 * `chardet` (Python package) for improved encoding detection of text files
 * `sudo` to use the "run as root" feature
+* `ssh` for `ssh://` remote locations (and Python on the remote machine)
+* [`rclone`](https://rclone.org/) for `rclone://` remote locations
 * `python-bidi` (Python package) to display right-to-left file names correctly
   (Hebrew, Arabic)
 
