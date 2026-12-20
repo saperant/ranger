@@ -1435,7 +1435,10 @@ class Actions(  # pylint: disable=too-many-instance-attributes,too-many-public-m
             if path:
                 tab.enter_dir(path, history=True)
             else:
-                if os.path.isdir(tab.path):
+                # A remote tab is re-entered even when its host can't be
+                # reached right now: enter_dir then reports the error and
+                # keeps the tab's last listing instead of leaving it empty.
+                if vfs.is_remote(tab.path) or os.path.isdir(tab.path):
                     tab.enter_dir(tab.path, history=False)
                 else:
                     tab.thisdir = None
