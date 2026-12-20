@@ -13,6 +13,8 @@ This log documents changes between stable versions.
   bindings (`smap`, `copysmap`, `unsmap`) and the settings `sync_conflict`,
   `sync_deletion`, `sync_exclude`, `sync_max_delete_percent`, `sync_mode`
   and `sync_time_tolerance`
+* Fixed a crash when switching back to a tab showing an `ssh://` or
+  `rclone://` location
 * Added upstream bug and security fixes (setuid bits on copy, symlink
   write-through on paste, copytree recursion, and more)
 

@@ -168,7 +168,8 @@ def main(
                         fm.start_paths += tabs_saved[0].split('\0')
                         # Remove dead entries if this behavior is defined in settings
                         if fm.settings.filter_dead_tabs_on_startup:
-                            fm.start_paths = list(filter(os.path.isdir, fm.start_paths))
+                            fm.start_paths = [path for path in fm.start_paths
+                                              if vfs.is_remote(path) or os.path.isdir(path)]
                         try:
                             startup_path_tab_index = fm.start_paths.index(startup_path)
                         except ValueError:
