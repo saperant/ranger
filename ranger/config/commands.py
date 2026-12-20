@@ -1413,6 +1413,144 @@ class remote_remove(Command):
                 if name.startswith(self.arg(1)))
 
 
+class sync(Command):
+    """:sync [<mode>] [<left> [<right>]]
+    :sync <job>
+
+    Synchronize two folders.  Compares them first and shows the plan in the
+    sync view, where it can be changed before it runs.
+
+    <mode> is two-way (default, see the sync_mode setting), mirror (the
+    right becomes a copy of the left) or update (like mirror, but nothing is
+    deleted).  Without folders, the current folder is synchronized with the
+    folder of the next tab; with one, the current folder with that one.
+    Folders can be local paths or remote URLs (ssh://, rclone://).
+
+    <job> is the name of a job added with :sync_add.
+
+    Examples:
+        :sync                          this folder <-> the next tab's
+        :sync mirror /media/backup     this folder -> /media/backup
+        :sync ~/notes ssh://nas/notes
+        :sync photos
+    """
+
+    def execute(self):
+        from ranger import sync as sync_mod
+        from ranger.sync import engine
+        from ranger.sync.loaders import start_compare
+
+        args = self.args[1:]
+        name = None
+        mode = None
+        if len(args) == 1 and sync_mod.get_job(args[0]) is not None:
+            name = args[0]
+            mode, left, right = sync_mod.get_job(name)
+            paths = [left, right]
+        else:
+            if args and args[0] in sync_mod.MODES:
+                mode = args.pop(0)
+            if len(args) > 2:
+                return self.fm.notify('Syntax: sync [<mode>] [<left> [<right>]]', bad=True)
+            paths = list(args)
+            if len(paths) < 2:
+                paths.insert(0, self.fm.thisdir.path)
+            if len(paths) < 2:
+                other = self._next_tab_dir()
+                if other is None:
+                    return self.fm.notify(
+                        'Sync with what? Open the other folder in a second tab, '
+                        'or give it: :sync <folder>', bad=True)
+                paths.append(other)
+        cwd = self.fm.thisdir.path
+        left, right = [engine.normalize_location(path, cwd) for path in paths]
+        if left == right:
+            return self.fm.notify('Both sides are the same folder: %s' % left, bad=True)
+        try:
+            job = sync_mod.SyncJob.from_settings(self.fm.settings, left, right,
+                                                 mode=mode, name=name)
+        except ValueError as ex:
+            return self.fm.notify(str(ex), bad=True)
+        start_compare(self.fm, job)
+        return None
+
+    def _next_tab_dir(self):
+        names = list(self.fm.tabs)
+        if len(names) < 2:
+            return None
+        index = names.index(self.fm.current_tab)
+        tab = self.fm.tabs[names[(index + 1) % len(names)]]
+        return tab.thisdir.path if tab.thisdir is not None else tab.path
+
+    def tab(self, tabnum):
+        from ranger import sync as sync_mod
+        if len(self.args) <= 2:
+            word = self.arg(1)
+            names = [name for name, _ in sync_mod.jobs()] + list(sync_mod.MODES)
+            matches = [self.start(1) + name for name in names if name.startswith(word)]
+            if matches:
+                return matches
+        return self._tab_directory_content()
+
+
+class sync_add(Command):
+    """:sync_add <name> [<mode>] <left> <right>
+
+    Add a sync job, to be run with :sync <name>.  Put these in rc.conf:
+
+        sync_add photos ~/Pictures ssh://nas/srv/photos
+        sync_add backup mirror ~/Documents rclone://drive/Documents
+    """
+
+    def execute(self):
+        from ranger import sync as sync_mod
+        from ranger.sync import engine
+        args = self.args[1:]
+        if len(args) == 4:
+            name, mode, left, right = args
+        elif len(args) == 3:
+            name, left, right = args
+            mode = None
+        else:
+            return self.fm.notify('Syntax: sync_add <name> [<mode>] <left> <right>', bad=True)
+        try:
+            sync_mod.add_job(name, engine.normalize_location(left),
+                             engine.normalize_location(right), mode)
+        except ValueError as ex:
+            return self.fm.notify(str(ex), bad=True)
+        return None
+
+
+class sync_remove(Command):
+    """:sync_remove <name>
+
+    Forget a sync job added with :sync_add.
+    """
+
+    def execute(self):
+        from ranger import sync as sync_mod
+        if not sync_mod.remove_job(self.arg(1)):
+            self.fm.notify('No sync job named %s' % self.arg(1), bad=True)
+
+    def tab(self, tabnum):
+        from ranger import sync as sync_mod
+        return (self.start(1) + name for name, _ in sync_mod.jobs()
+                if name.startswith(self.arg(1)))
+
+
+class sync_view(Command):
+    """:sync_view
+
+    Show the sync view again, with the last plan or run.
+    """
+
+    def execute(self):
+        if self.fm.ui.syncview.plan is None:
+            return self.fm.notify('No sync yet. Start one with :sync', bad=True)
+        self.fm.ui.open_syncview()
+        return None
+
+
 class relink(Command):
     """:relink <newpath>
 
@@ -1518,6 +1656,14 @@ class copytmap(copymap):
     context = 'taskview'
 
 
+class copysmap(copymap):
+    """:copysmap <keys> <newkeys1> [<newkeys2>...]
+
+    Copies a "syncview" keybinding from <keys> to <newkeys>
+    """
+    context = 'syncview'
+
+
 class unmap(Command):
     """:unmap <keys> [<keys2>, ...]
 
@@ -1580,6 +1726,14 @@ class untmap(unmap):
     context = 'taskview'
 
 
+class unsmap(unmap):
+    """:unsmap <keys> [<keys2>, ...]
+
+    Remove the given "syncview" mappings
+    """
+    context = 'syncview'
+
+
 class tunmap(untmap):
     """:tunmap <keys> [<keys2>, ...]
 
@@ -1632,6 +1786,14 @@ class tmap(map_):
     Maps a command to a keysequence in the "taskview" context.
     """
     context = 'taskview'
+
+
+class smap(map_):
+    """:smap <keysequence> <command>
+
+    Maps a command to a keysequence in the "syncview" context.
+    """
+    context = 'syncview'
 
 
 class pmap(map_):
